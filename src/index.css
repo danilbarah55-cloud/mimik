@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Manrope", system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color-scheme: dark;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+.duallink-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.duallink-scroll::-webkit-scrollbar-track {
+  background: #0B0E13;
+}
+
+.duallink-scroll::-webkit-scrollbar-thumb {
+  background: #242C3A;
+  border-radius: 4px;
+}
+
+.duallink-scroll::-webkit-scrollbar-thumb:hover {
+  background: #334055;
+}
