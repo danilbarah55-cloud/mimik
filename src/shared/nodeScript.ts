@@ -186,19 +186,40 @@ let nextLocalLogId = 1;
 const sseClients = new Set();
 let stateVersion = 1;
 
-function getLanIp() {
+function detectNetworkIps() {
   const nets = os.networkInterfaces();
+  const candidates = [];
   for (const name of Object.keys(nets)) {
+    const low = name.toLowerCase();
     for (const info of nets[name] ?? []) {
-      if (info.family === 'IPv4' && !info.internal) {
-        return info.address;
+      if (info.family !== 'IPv4' || info.internal) continue;
+      const ip = info.address;
+      if (ip.startsWith('169.254.')) continue;
+      let score = 50;
+      if (low.includes('radmin') || ip.startsWith('26.')) score = 100;
+      else if (low.includes('zerotier') || low.includes('tailscale') || ip.startsWith('100.')) score = 95;
+      else if (ip.startsWith('192.168.')) score = 90;
+      else if (ip.startsWith('10.')) score = 85;
+      else if (/^172\\.(1[6-9]|2\\d|3[01])\\./.test(ip)) score = 70;
+      if (low.includes('vethernet') || low.includes('wsl') || low.includes('hyper-v') || low.includes('docker') || low.includes('vmware') || low.includes('virtualbox')) {
+        score -= 60;
       }
+      candidates.push({ name, ip, score });
     }
   }
-  return '127.0.0.1';
+  candidates.sort((a, b) => b.score - a.score);
+  const unique = [];
+  const seen = new Set();
+  for (const c of candidates) {
+    if (seen.has(c.ip)) continue;
+    seen.add(c.ip);
+    unique.push({ name: c.name, ip: c.ip });
+  }
+  return { primary: unique[0]?.ip || '127.0.0.1', all: unique };
 }
 
-const lanIp = getLanIp();
+const detectedNets = detectNetworkIps();
+const lanIp = detectedNets.primary;
 
 function getLocalSnapshot() {
   return {
@@ -213,6 +234,7 @@ function getLocalSnapshot() {
       connected: true,
       hostname: os.hostname(),
       lanIp,
+      lanIps: detectedNets.all,
       lastSeen: Date.now(),
       lastPlayer: lastDetectedPlayer,
     },
@@ -1933,11 +1955,11 @@ function startControlServer() {
   });
 }
 
-console.log('DualLink Node.js Bridge');
-console.log(\`Client A (IP): 127.0.0.1:\${config.nodeA.listenPort}\`);
-console.log(\`Client B (IP): 127.0.0.1:\${config.nodeB.listenPort} (LAN: \${lanIp}:\${config.nodeB.listenPort})\`);
-console.log(\`Target Server: \${config.nodeA.targetServer} (shared-session: \${config.sharedSession})\`);
-console.log(\`Active Client: \${config.activeClient} (Press Enter in Terminal to switch)\`);
+console.log('MIMIC Node.js Bridge (запуск только на ПК управляющего)');
+console.log(\`Client A (этот ПК) : 127.0.0.1:\${config.nodeA.listenPort}\`);
+console.log(\`Client B (2-й ПК)   : \${lanIp}:\${config.nodeB.listenPort} (без запуска скрипта на 2-м ПК; для 1 ПК: 127.0.0.1:\${config.nodeB.listenPort})\`);
+console.log(\`Target Server       : \${config.nodeA.targetServer} (shared-session: \${config.sharedSession})\`);
+console.log(\`Active Client       : \${config.activeClient} (Press Enter in Terminal to switch)\`);
 
 startBridge('CLIENT A', 'Client A', 'A', () => config.nodeA);
 startBridge('CLIENT B', 'Client B', 'B', () => config.nodeB);

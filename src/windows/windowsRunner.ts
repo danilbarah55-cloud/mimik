@@ -82,7 +82,7 @@ let runtimePlanIsTrial = Boolean(embedded.planIsTrial);
 let runtimePlanUntil: number | null = typeof embedded.planUntil === 'number' ? embedded.planUntil : null;
 const NO_BROWSER = hasFlag('--no-browser');
 const PRINT_HWID_ONLY = hasFlag('--hwid');
-const BIND_HOST = SINGLE_PC_ONLY ? '127.0.0.1' : '0.0.0.0';
+const BIND_HOST = hasFlag('--localhost-only') ? '127.0.0.1' : '0.0.0.0';
 
 function getAppDataDir(): string {
   if (process.platform === 'win32') {
@@ -480,15 +480,51 @@ const localLogs: Array<{ id: number; timestamp: string; source: string; level: s
 let nextLocalLogId = 1;
 const sseClients = new Set<http.ServerResponse>();
 let stateVersion = 1;
-const lanIp = SINGLE_PC_ONLY ? '127.0.0.1' : (() => {
+function detectNetworkIps(): { primary: string; all: Array<{ name: string; ip: string }> } {
+  if (BIND_HOST === '127.0.0.1') {
+    return { primary: '127.0.0.1', all: [] };
+  }
   const nets = os.networkInterfaces();
+  const candidates: Array<{ name: string; ip: string; score: number }> = [];
   for (const name of Object.keys(nets)) {
+    const low = name.toLowerCase();
     for (const info of nets[name] ?? []) {
-      if (info.family === 'IPv4' && !info.internal) return info.address;
+      if (info.family !== 'IPv4' || info.internal) continue;
+      const ip = info.address;
+      if (ip.startsWith('169.254.')) continue; // APIPA link-local
+      let score = 50;
+      if (low.includes('radmin') || ip.startsWith('26.')) score = 100;
+      else if (low.includes('zerotier') || low.includes('tailscale') || ip.startsWith('100.')) score = 95;
+      else if (ip.startsWith('192.168.')) score = 90;
+      else if (ip.startsWith('10.')) score = 85;
+      else if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) score = 70;
+
+      if (
+        low.includes('vethernet') ||
+        low.includes('wsl') ||
+        low.includes('hyper-v') ||
+        low.includes('docker') ||
+        low.includes('vmware') ||
+        low.includes('virtualbox')
+      ) {
+        score -= 60;
+      }
+      candidates.push({ name, ip, score });
     }
   }
-  return '127.0.0.1';
-})();
+  candidates.sort((a, b) => b.score - a.score);
+  const unique: Array<{ name: string; ip: string }> = [];
+  const seen = new Set<string>();
+  for (const c of candidates) {
+    if (seen.has(c.ip)) continue;
+    seen.add(c.ip);
+    unique.push({ name: c.name, ip: c.ip });
+  }
+  return { primary: unique[0]?.ip || '127.0.0.1', all: unique };
+}
+
+const detectedNets = detectNetworkIps();
+const lanIp = detectedNets.primary;
 
 function getLocalSnapshot() {
   return {
@@ -508,6 +544,7 @@ function getLocalSnapshot() {
       connected: true,
       hostname: os.hostname(),
       lanIp,
+      lanIps: detectedNets.all,
       lastSeen: Date.now(),
       lastPlayer: lastDetectedPlayer,
     },
@@ -2318,13 +2355,11 @@ function startWindowsGlobalHotkeyWatcher() {
 
 console.log('====================================================');
 console.log(' MIMIC v4.3 · Windows Edition (.exe)');
-console.log(` Лицензия    : ${LICENSE_KEY || 'Локальный режим'}`);
-console.log(` Защита 1 ПК : ${SINGLE_PC_ONLY ? 'ВКЛЮЧЕНА (127.0.0.1 + HWID)' : 'LAN режим'}`);
-console.log(` HWID ПК     : ${MACHINE_HWID}`);
-console.log(` Client A IP : 127.0.0.1:${config.nodeA.listenPort}`);
-console.log(` Client B IP : 127.0.0.1:${config.nodeB.listenPort}`);
-console.log(` Сервер MC   : ${config.nodeA.targetServer} (ReallyWorld bypass: ${config.sharedSession})`);
-console.log(` Управление  : F8 (работает даже в игре) или Enter`);
+console.log(` Запуск .exe   : ТОЛЬКО на этом ПК (управляющий, HWID: ${MACHINE_HWID})`);
+console.log(` Client A (Вы) : 127.0.0.1:${config.nodeA.listenPort}`);
+console.log(` Client B (2ПК): ${lanIp}:${config.nodeB.listenPort} (без .exe на 2-м ПК; 1 ПК: 127.0.0.1:${config.nodeB.listenPort})`);
+console.log(` Сервер MC     : ${config.nodeA.targetServer} (ReallyWorld bypass: ${config.sharedSession})`);
+console.log(` Управление    : F8 (работает даже в игре) или Enter`);
 console.log('====================================================');
 
 startBridge('CLIENT A', 'Client A', 'A', () => config.nodeA);

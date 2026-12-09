@@ -175,7 +175,7 @@ export const WINDOWS_EMBEDDED_GUI_HTML = `<!doctype html>
         <div class="brand-meta">
           <span id="buildLabel">Windows (.exe)</span>
           <span class="sep">·</span>
-          <span id="lockModeText">1 ПК · 127.0.0.1</span>
+          <span id="lockModeText">Запуск только на 1 ПК · 2-й ПК без программы</span>
           <span class="sep">·</span>
           <span class="mono" id="hostLabel">Windows PC</span>
         </div>
@@ -189,16 +189,16 @@ export const WINDOWS_EMBEDDED_GUI_HTML = `<!doctype html>
 
     <div class="guide-bar">
       <div class="guide-step">
-        <strong>1. Подключите Client A</strong>
-        Добавьте <span class="mono">127.0.0.1:25565</span> в первом окне Minecraft и зайдите на сервер.
+        <strong>1. Управляющий (этот ПК)</strong>
+        Зайдите в Minecraft на <span class="mono">127.0.0.1:25565</span>. Программа запущена только здесь.
       </div>
       <div class="guide-step">
-        <strong>2. Подключите Client B</strong>
-        Во втором окне откройте <span class="mono">127.0.0.1:25566</span> — вход идёт в ту же сессию.
+        <strong>2. Второй ПК (без программы)</strong>
+        На 2-м ПК ничего не запускайте — просто откройте Minecraft на <span class="mono" id="guideIpB">IP:25566</span>.
       </div>
       <div class="guide-step">
-        <strong>3. Переключайте по F8</strong>
-        Активное окно играет, пассивное наблюдает. Клавиша <span class="mono">F8</span> передаёт управление.
+        <strong>3. Переключение по F8</strong>
+        Управляющий играет, пассивный наблюдает. Клавиша <span class="mono">F8</span> передаёт контроль.
       </div>
     </div>
 
@@ -208,7 +208,7 @@ export const WINDOWS_EMBEDDED_GUI_HTML = `<!doctype html>
           <span class="live-dot" id="liveDot"></span>
           <span id="summaryStatus" class="c-info">Мост запущен — ждёт подключения Minecraft</span>
         </div>
-        <span class="mono" style="font-size:11.5px;color:var(--dim);" id="bypassBadge">1 сокет на сервере · 2 локальных окна</span>
+        <span class="mono" style="font-size:11.5px;color:var(--dim);" id="bypassBadge">1 сокет на сервере · запуск только на этом ПК</span>
       </div>
 
       <div class="grid-2">
@@ -217,7 +217,7 @@ export const WINDOWS_EMBEDDED_GUI_HTML = `<!doctype html>
             <div class="col-head">
               <div>
                 <h2 class="col-title" id="titleA">CLIENT A</h2>
-                <p class="col-sub">Основное окно Minecraft</p>
+                <p class="col-sub">Этот ПК (управляющий)</p>
               </div>
               <span id="statusA" class="state-txt">Ожидание входа · управляющий</span>
             </div>
@@ -240,16 +240,20 @@ export const WINDOWS_EMBEDDED_GUI_HTML = `<!doctype html>
             <div class="col-head">
               <div>
                 <h2 class="col-title" id="titleB">CLIENT B</h2>
-                <p class="col-sub">Второе окно на этом же ПК</p>
+                <p class="col-sub">Второй ПК (запуск MIMIC не нужен) · LAN / Radmin VPN</p>
               </div>
               <span id="statusB" class="state-txt">Ожидание входа · наблюдение</span>
             </div>
             <div class="ip-row" style="margin-top:14px;">
               <span class="ip-val mono" id="ipB">127.0.0.1:25566</span>
               <div class="btn-row">
-                <button type="button" class="btn-secondary" id="copyB">Копировать IP</button>
+                <button type="button" class="btn-secondary" id="copyB">Копировать IP для 2-го ПК</button>
                 <button type="button" class="btn-primary" id="focusB">Передать сюда</button>
               </div>
+            </div>
+            <div style="margin-top:8px;font-size:11.5px;color:var(--dim);display:flex;flex-wrap:wrap;gap:10px;align-items:center;" class="mono">
+              <span id="ipBLocal">На одном ПК: 127.0.0.1:25566</span>
+              <span class="presets" id="lanIpPicker"></span>
             </div>
           </div>
           <div class="telemetry mono">
@@ -384,13 +388,22 @@ export const WINDOWS_EMBEDDED_GUI_HTML = `<!doctype html>
       saveHideTimeout = setTimeout(() => el.classList.remove('is-on'), 1800);
     }
 
+    let selectedLanIp = null;
+
     function render(s) {
       latestState = s;
       const isA = s.activeClient === 'CLIENT A';
       const anyConn = s.nodeA.activeConnections > 0 || s.nodeB.activeConnections > 0;
       const hostName = s.localAgent.hostname || 'Windows PC';
+      const defaultLan = (s.localAgent && s.localAgent.lanIp) || '127.0.0.1';
+      const allNets = (s.localAgent && Array.isArray(s.localAgent.lanIps)) ? s.localAgent.lanIps : [];
+      if (!selectedLanIp || (allNets.length > 0 && !allNets.some((n) => n.ip === selectedLanIp))) {
+        selectedLanIp = defaultLan;
+      }
+      const displayIpB = selectedLanIp + ':' + s.nodeB.listenPort;
+
       $('hwidText').textContent = 'HWID: ' + (s.hwid || '—');
-      $('lockModeText').textContent = s.singlePcOnly ? '1 ПК · 127.0.0.1' : 'LAN режим';
+      $('lockModeText').textContent = 'Запуск только на 1 ПК · 2-й ПК без программы';
       $('hostLabel').textContent = hostName + (s.localAgent.lastPlayer ? ' · ' + s.localAgent.lastPlayer : '');
 
       $('buildLabel').textContent = s.planUntil
@@ -405,14 +418,34 @@ export const WINDOWS_EMBEDDED_GUI_HTML = `<!doctype html>
       $('liveDot').className = 'live-dot' + (anyConn ? ' is-on' : '');
       $('summaryStatus').textContent = anyConn
         ? 'Синхронизация активна — управление у ' + s.activeClient
-        : 'Мост запущен — ждёт подключения Minecraft';
+        : 'Мост запущен на этом ПК — ждёт Minecraft';
       $('summaryStatus').className = anyConn ? 'c-ok' : 'c-info';
       $('bypassBadge').textContent = s.sharedSession
-        ? '1 сокет на сервере · 2 локальных окна'
+        ? '1 сокет на сервере · 2-й ПК без .exe'
         : 'Прямой режим · 2 сокета';
 
       $('ipA').textContent = '127.0.0.1:' + s.nodeA.listenPort;
-      $('ipB').textContent = '127.0.0.1:' + s.nodeB.listenPort;
+      $('ipB').textContent = displayIpB;
+      $('guideIpB').textContent = displayIpB;
+      $('ipBLocal').textContent = 'На одном ПК: 127.0.0.1:' + s.nodeB.listenPort;
+
+      const picker = $('lanIpPicker');
+      picker.textContent = '';
+      if (allNets.length > 1) {
+        for (const item of allNets.slice(0, 4)) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = item.ip;
+          b.title = item.name;
+          if (item.ip === selectedLanIp) b.className = 'sel';
+          b.onclick = () => {
+            selectedLanIp = item.ip;
+            render(latestState);
+          };
+          picker.appendChild(b);
+        }
+      }
+
       $('titleA').textContent = 'CLIENT A' + (s.nodeA.nickname ? ' · ' + s.nodeA.nickname : '');
       $('titleB').textContent = 'CLIENT B' + (s.nodeB.nickname ? ' · ' + s.nodeB.nickname : '');
 
@@ -546,7 +579,7 @@ export const WINDOWS_EMBEDDED_GUI_HTML = `<!doctype html>
     $('copyHwidBtn').onclick = () => copyText($('copyHwidBtn'), latestState?.hwid || '', 'Копировать HWID');
     $('copyKeyBtn').onclick = () => copyText($('copyKeyBtn'), latestState?.licenseKey || '', latestState?.licenseKey || 'Ключ');
     $('copyA').onclick = () => copyText($('copyA'), $('ipA').textContent, 'Копировать IP');
-    $('copyB').onclick = () => copyText($('copyB'), $('ipB').textContent, 'Копировать IP');
+    $('copyB').onclick = () => copyText($('copyB'), $('ipB').textContent, 'Копировать IP для 2-го ПК');
     $('focusA').onclick = () => postFocus('CLIENT A');
     $('focusB').onclick = () => postFocus('CLIENT B');
     $('switchBtn').onclick = () => postFocus();
