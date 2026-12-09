@@ -17,6 +17,9 @@ const EMBEDDED_CONFIG_SLOT =
 
 interface EmbeddedConfig {
   buildId?: string;
+  licenseKey?: string;
+  planIsTrial?: boolean;
+  planUntil?: number | null;
   portA?: number;
   portB?: number;
   controlPort?: number;
@@ -74,6 +77,9 @@ const ROOM = getArg('--room', embedded.room || 'default');
 const SINGLE_PC_ONLY = hasFlag('--no-single-pc') ? false : embedded.singlePcOnly !== false;
 const LOCKED_HWID = getArg('--lock-hwid', embedded.lockedHwid || '').trim().toUpperCase();
 const BUILD_ID = embedded.buildId || 'standalone-local';
+const LICENSE_KEY = getArg('--key', embedded.licenseKey || '').trim().toUpperCase();
+let runtimePlanIsTrial = Boolean(embedded.planIsTrial);
+let runtimePlanUntil: number | null = typeof embedded.planUntil === 'number' ? embedded.planUntil : null;
 const NO_BROWSER = hasFlag('--no-browser');
 const PRINT_HWID_ONLY = hasFlag('--hwid');
 const BIND_HOST = SINGLE_PC_ONLY ? '127.0.0.1' : '0.0.0.0';
@@ -81,9 +87,9 @@ const BIND_HOST = SINGLE_PC_ONLY ? '127.0.0.1' : '0.0.0.0';
 function getAppDataDir(): string {
   if (process.platform === 'win32') {
     const base = process.env.LOCALAPPDATA || process.env.APPDATA || os.homedir();
-    return path.join(base, 'DualLink');
+    return path.join(base, 'MIMIC');
   }
-  return path.join(os.tmpdir(), 'duallink-win-state');
+  return path.join(os.tmpdir(), 'mimic-win-state');
 }
 
 function getMachineHwid(): string {
@@ -135,11 +141,37 @@ function openBrowser(url: string): void {
   if (NO_BROWSER) return;
   try {
     if (process.platform === 'win32') {
+      const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+      const pf = process.env.ProgramFiles || 'C:\\Program Files';
+      const localApp = process.env.LOCALAPPDATA || '';
+      const appCandidates = [
+        path.join(pf86, 'Microsoft\\Edge\\Application\\msedge.exe'),
+        path.join(pf, 'Microsoft\\Edge\\Application\\msedge.exe'),
+        path.join(pf, 'Google\\Chrome\\Application\\chrome.exe'),
+        path.join(pf86, 'Google\\Chrome\\Application\\chrome.exe'),
+        localApp ? path.join(localApp, 'Google\\Chrome\\Application\\chrome.exe') : '',
+      ].filter(Boolean);
+
+      for (const exePath of appCandidates) {
+        if (fs.existsSync(exePath)) {
+          const child = spawn(exePath, [`--app=${url}`, '--window-size=1040,780', '--disable-features=TranslateUI'], {
+            windowsHide: false,
+            detached: true,
+            stdio: 'ignore',
+          });
+          child.unref();
+          return;
+        }
+      }
+
       const child = spawn('cmd.exe', ['/c', 'start', '', url], {
         windowsHide: true,
         detached: true,
         stdio: 'ignore',
       });
+      child.unref();
+    } else if (process.platform === 'darwin') {
+      const child = spawn('open', [url], { detached: true, stdio: 'ignore' });
       child.unref();
     }
   } catch {}
@@ -161,14 +193,14 @@ async function enforceSinglePcAndSingleInstance(): Promise<void> {
 
   // 1. Pre-locked HWID verification (offline-proof 1-PC lock)
   if (LOCKED_HWID && LOCKED_HWID !== MACHINE_HWID) {
-    console.error(`[!] Ошибка доступа: этот DualLink.exe привязан к другому компьютеру (${LOCKED_HWID}).`);
+    console.error(`[!] Ошибка доступа: этот MIMIC.exe привязан к другому компьютеру (${LOCKED_HWID}).`);
     console.error(`[!] HWID этого ПК: ${MACHINE_HWID}`);
     await pauseBeforeExit(1);
   }
 
   // 2. Local machine.lock binding (detects copied/cloned disk state)
   const machineLockPath = path.join(stateDir, 'machine.lock');
-  const lockSecret = 'DualLink-Win32-SinglePC-Seal';
+  const lockSecret = 'MIMIC-Win32-SinglePC-Seal';
   const signHwid = (hwid: string) =>
     crypto.createHmac('sha256', lockSecret).update(`${hwid}:${os.platform()}`).digest('hex');
 
@@ -176,7 +208,7 @@ async function enforceSinglePcAndSingleInstance(): Promise<void> {
     try {
       const saved = JSON.parse(fs.readFileSync(machineLockPath, 'utf-8')) as { hwid?: string; sig?: string };
       if (saved.hwid && saved.sig === signHwid(saved.hwid) && saved.hwid !== MACHINE_HWID) {
-        console.error(`[!] Конфигурация DualLink привязана к другому ПК (${saved.hwid}).`);
+        console.error(`[!] Конфигурация MIMIC привязана к другому ПК (${saved.hwid}).`);
         console.error(`[!] Текущий HWID: ${MACHINE_HWID}`);
         await pauseBeforeExit(1);
       }
@@ -191,7 +223,8 @@ async function enforceSinglePcAndSingleInstance(): Promise<void> {
     } catch {}
   }
 
-  // 3. Online 1-PC build activation (blocks running the same downloaded .exe on a 2nd PC)
+  // 3. Online 1-PC license + HWID activation (checks server expiry + blocks running on a 2nd PC)
+  let onlineVerified = false;
   if (SYNC_URL && BUILD_ID !== 'standalone-local') {
     try {
       const base = SYNC_URL.replace(/\/$/, '');
@@ -201,29 +234,42 @@ async function enforceSinglePcAndSingleInstance(): Promise<void> {
         redirect: 'manual',
         body: JSON.stringify({
           buildId: BUILD_ID,
+          licenseKey: LICENSE_KEY,
           hwid: MACHINE_HWID,
           hostname: os.hostname(),
         }),
       });
       if (resp.status === 403) {
         const body = (await resp.json().catch(() => ({}))) as { error?: string };
-        console.error(`[!] ${body.error || 'Этот файл DualLink.exe уже активирован на другом компьютере.'}`);
+        console.error(`[!] ${body.error || 'Доступ к MIMIC.exe отклонён (истёк срок или другой ПК).'}`);
         console.error(`[!] HWID этого ПК: ${MACHINE_HWID}`);
         await pauseBeforeExit(1);
       }
+      if (resp.ok) {
+        onlineVerified = true;
+        const body = (await resp.json().catch(() => ({}))) as { planUntil?: number | null; planIsTrial?: boolean };
+        if (typeof body.planUntil === 'number') runtimePlanUntil = body.planUntil;
+        if (typeof body.planIsTrial === 'boolean') runtimePlanIsTrial = body.planIsTrial;
+      }
     } catch {
-      // Offline / private preview URL fallback: local HWID + 127.0.0.1 + single-instance lock remain active
+      // Offline / private preview URL fallback below
     }
   }
 
-  // 4. Single-instance lock: check if DualLink control server is already active on this PC
+  if (!onlineVerified && runtimePlanUntil && Date.now() > runtimePlanUntil) {
+    console.error(`[!] Срок лицензии MIMIC (${runtimePlanIsTrial ? 'пробный период' : 'подписка'}) истёк.`);
+    console.error('[!] Продлите доступ в личном кабинете на сайте и скачайте обновлённый файл.');
+    await pauseBeforeExit(1);
+  }
+
+  // 4. Single-instance lock: check if MIMIC control server is already active on this PC
   try {
     const controller = new AbortController();
     const t = setTimeout(() => controller.abort(), 900);
     const existing = await fetch(`http://127.0.0.1:${CONTROL_PORT}/api/state`, { signal: controller.signal });
     clearTimeout(t);
     if (existing.ok) {
-      console.log(`[i] DualLink уже запущен на этом ПК (http://127.0.0.1:${CONTROL_PORT}). Открываю окно...`);
+      console.log(`[i] MIMIC уже запущен на этом ПК (http://127.0.0.1:${CONTROL_PORT}). Открываю окно...`);
       openBrowser(`http://127.0.0.1:${CONTROL_PORT}/`);
       process.exit(0);
     }
@@ -322,58 +368,58 @@ const PROTO_SPECS: Record<number, ProtoSpec> = {
   },
   764: {
     hasConfig: true, cfgFinish: 2, cfgKeepAlive: 3, cfgPing: 4, newPos: false, unloadReversed: true,
-    s2c: { spawn_entity: 1, window_items: 19, set_slot: 21, unload_chunk: 31, keep_alive: 36, map_chunk: 37, login: 41, ping: 51, player_info: 60, position: 62, entity_destroy: 64, respawn: 67, held_item_slot: 79, update_health: 89, start_configuration: 101, system_chat: 103 },
-    c2s: { teleport_confirm: 0, configuration_acknowledged: 11, keep_alive: 20, position: 22, position_look: 23, look: 24, flying: 25, pong: 35, held_item_slot: 43 },
+    s2c: { spawn_entity: 1, chunk_batch_finished: 12, chunk_batch_start: 13, window_items: 19, set_slot: 21, unload_chunk: 31, keep_alive: 36, map_chunk: 37, login: 41, ping: 51, player_info: 60, position: 62, entity_destroy: 64, respawn: 67, held_item_slot: 79, update_health: 89, start_configuration: 101, system_chat: 103 },
+    c2s: { teleport_confirm: 0, chunk_batch_received: 7, configuration_acknowledged: 11, keep_alive: 20, position: 22, position_look: 23, look: 24, flying: 25, pong: 35, held_item_slot: 43 },
   },
   765: {
     hasConfig: true, cfgFinish: 2, cfgKeepAlive: 3, cfgPing: 4, newPos: false, unloadReversed: true,
-    s2c: { spawn_entity: 1, window_items: 19, set_slot: 21, unload_chunk: 31, keep_alive: 36, map_chunk: 37, login: 41, ping: 51, player_info: 60, position: 62, entity_destroy: 64, respawn: 69, held_item_slot: 81, update_health: 91, start_configuration: 103, system_chat: 105 },
-    c2s: { teleport_confirm: 0, configuration_acknowledged: 11, keep_alive: 21, position: 23, position_look: 24, look: 25, flying: 26, pong: 36, held_item_slot: 44 },
+    s2c: { spawn_entity: 1, chunk_batch_finished: 12, chunk_batch_start: 13, window_items: 19, set_slot: 21, unload_chunk: 31, keep_alive: 36, map_chunk: 37, login: 41, ping: 51, player_info: 60, position: 62, entity_destroy: 64, respawn: 69, held_item_slot: 81, update_health: 91, start_configuration: 103, system_chat: 105 },
+    c2s: { teleport_confirm: 0, chunk_batch_received: 7, configuration_acknowledged: 11, keep_alive: 21, position: 23, position_look: 24, look: 25, flying: 26, pong: 36, held_item_slot: 44 },
   },
   766: {
     hasConfig: true, cfgFinish: 3, cfgKeepAlive: 4, cfgPing: 5, newPos: false, unloadReversed: true,
-    s2c: { spawn_entity: 1, window_items: 19, set_slot: 21, unload_chunk: 33, keep_alive: 38, map_chunk: 39, login: 43, ping: 53, player_info: 62, position: 64, entity_destroy: 66, respawn: 71, held_item_slot: 83, update_health: 93, start_configuration: 105, system_chat: 108 },
-    c2s: { teleport_confirm: 0, configuration_acknowledged: 12, keep_alive: 24, position: 26, position_look: 27, look: 28, flying: 29, pong: 39, held_item_slot: 47 },
+    s2c: { spawn_entity: 1, chunk_batch_finished: 12, chunk_batch_start: 13, window_items: 19, set_slot: 21, unload_chunk: 33, keep_alive: 38, map_chunk: 39, login: 43, ping: 53, player_info: 62, position: 64, entity_destroy: 66, respawn: 71, held_item_slot: 83, update_health: 93, start_configuration: 105, system_chat: 108 },
+    c2s: { teleport_confirm: 0, chunk_batch_received: 8, configuration_acknowledged: 12, keep_alive: 24, position: 26, position_look: 27, look: 28, flying: 29, pong: 39, held_item_slot: 47 },
   },
   767: {
     hasConfig: true, cfgFinish: 3, cfgKeepAlive: 4, cfgPing: 5, newPos: false, unloadReversed: true,
-    s2c: { spawn_entity: 1, window_items: 19, set_slot: 21, unload_chunk: 33, keep_alive: 38, map_chunk: 39, login: 43, ping: 53, player_info: 62, position: 64, entity_destroy: 66, respawn: 71, held_item_slot: 83, update_health: 93, start_configuration: 105, system_chat: 108 },
-    c2s: { teleport_confirm: 0, configuration_acknowledged: 12, keep_alive: 24, position: 26, position_look: 27, look: 28, flying: 29, pong: 39, held_item_slot: 47 },
+    s2c: { spawn_entity: 1, chunk_batch_finished: 12, chunk_batch_start: 13, window_items: 19, set_slot: 21, unload_chunk: 33, keep_alive: 38, map_chunk: 39, login: 43, ping: 53, player_info: 62, position: 64, entity_destroy: 66, respawn: 71, held_item_slot: 83, update_health: 93, start_configuration: 105, system_chat: 108 },
+    c2s: { teleport_confirm: 0, chunk_batch_received: 8, configuration_acknowledged: 12, keep_alive: 24, position: 26, position_look: 27, look: 28, flying: 29, pong: 39, held_item_slot: 47 },
   },
   768: {
     hasConfig: true, cfgFinish: 3, cfgKeepAlive: 4, cfgPing: 5, newPos: true, unloadReversed: true,
-    s2c: { spawn_entity: 1, window_items: 19, set_slot: 21, unload_chunk: 34, keep_alive: 39, map_chunk: 40, login: 44, ping: 55, player_info: 64, position: 66, entity_destroy: 71, respawn: 76, update_health: 98, held_item_slot: 99, start_configuration: 112, system_chat: 115 },
-    c2s: { teleport_confirm: 0, configuration_acknowledged: 14, keep_alive: 26, position: 28, position_look: 29, look: 30, flying: 31, pong: 41, held_item_slot: 49 },
+    s2c: { spawn_entity: 1, chunk_batch_finished: 12, chunk_batch_start: 13, window_items: 19, set_slot: 21, unload_chunk: 34, keep_alive: 39, map_chunk: 40, login: 44, ping: 55, player_info: 64, position: 66, entity_destroy: 71, respawn: 76, update_health: 98, held_item_slot: 99, start_configuration: 112, system_chat: 115 },
+    c2s: { teleport_confirm: 0, chunk_batch_received: 9, configuration_acknowledged: 14, keep_alive: 26, position: 28, position_look: 29, look: 30, flying: 31, pong: 41, held_item_slot: 49 },
   },
   769: {
     hasConfig: true, cfgFinish: 3, cfgKeepAlive: 4, cfgPing: 5, newPos: true, unloadReversed: true,
-    s2c: { spawn_entity: 1, window_items: 19, set_slot: 21, unload_chunk: 34, keep_alive: 39, map_chunk: 40, login: 44, ping: 55, player_info: 64, position: 66, entity_destroy: 71, respawn: 76, update_health: 98, held_item_slot: 99, start_configuration: 112, system_chat: 115 },
-    c2s: { teleport_confirm: 0, configuration_acknowledged: 14, keep_alive: 26, position: 28, position_look: 29, look: 30, flying: 31, pong: 43, held_item_slot: 51 },
+    s2c: { spawn_entity: 1, chunk_batch_finished: 12, chunk_batch_start: 13, window_items: 19, set_slot: 21, unload_chunk: 34, keep_alive: 39, map_chunk: 40, login: 44, ping: 55, player_info: 64, position: 66, entity_destroy: 71, respawn: 76, update_health: 98, held_item_slot: 99, start_configuration: 112, system_chat: 115 },
+    c2s: { teleport_confirm: 0, chunk_batch_received: 9, configuration_acknowledged: 14, keep_alive: 26, position: 28, position_look: 29, look: 30, flying: 31, pong: 43, held_item_slot: 51 },
   },
   770: {
     hasConfig: true, cfgFinish: 3, cfgKeepAlive: 4, cfgPing: 5, newPos: true, unloadReversed: true,
-    s2c: { spawn_entity: 1, window_items: 18, set_slot: 20, unload_chunk: 33, keep_alive: 38, map_chunk: 39, login: 43, ping: 54, player_info: 63, position: 65, entity_destroy: 70, respawn: 75, update_health: 97, held_item_slot: 98, start_configuration: 111, system_chat: 114 },
-    c2s: { teleport_confirm: 0, configuration_acknowledged: 14, keep_alive: 26, position: 28, position_look: 29, look: 30, flying: 31, pong: 43, held_item_slot: 51 },
+    s2c: { spawn_entity: 1, chunk_batch_finished: 11, chunk_batch_start: 12, window_items: 18, set_slot: 20, unload_chunk: 33, keep_alive: 38, map_chunk: 39, login: 43, ping: 54, player_info: 63, position: 65, entity_destroy: 70, respawn: 75, update_health: 97, held_item_slot: 98, start_configuration: 111, system_chat: 114 },
+    c2s: { teleport_confirm: 0, chunk_batch_received: 9, configuration_acknowledged: 14, keep_alive: 26, position: 28, position_look: 29, look: 30, flying: 31, pong: 43, held_item_slot: 51 },
   },
   771: {
     hasConfig: true, cfgFinish: 3, cfgKeepAlive: 4, cfgPing: 5, newPos: true, unloadReversed: true,
-    s2c: { spawn_entity: 1, window_items: 18, set_slot: 20, unload_chunk: 33, keep_alive: 38, map_chunk: 39, login: 43, ping: 54, player_info: 63, position: 65, entity_destroy: 70, respawn: 75, update_health: 97, held_item_slot: 98, start_configuration: 111, system_chat: 114 },
-    c2s: { teleport_confirm: 0, configuration_acknowledged: 15, keep_alive: 27, position: 29, position_look: 30, look: 31, flying: 32, pong: 44, held_item_slot: 52 },
+    s2c: { spawn_entity: 1, chunk_batch_finished: 11, chunk_batch_start: 12, window_items: 18, set_slot: 20, unload_chunk: 33, keep_alive: 38, map_chunk: 39, login: 43, ping: 54, player_info: 63, position: 65, entity_destroy: 70, respawn: 75, update_health: 97, held_item_slot: 98, start_configuration: 111, system_chat: 114 },
+    c2s: { teleport_confirm: 0, chunk_batch_received: 10, configuration_acknowledged: 15, keep_alive: 27, position: 29, position_look: 30, look: 31, flying: 32, pong: 44, held_item_slot: 52 },
   },
   772: {
     hasConfig: true, cfgFinish: 3, cfgKeepAlive: 4, cfgPing: 5, newPos: true, unloadReversed: true,
-    s2c: { spawn_entity: 1, window_items: 18, set_slot: 20, unload_chunk: 33, keep_alive: 38, map_chunk: 39, login: 43, ping: 54, player_info: 63, position: 65, entity_destroy: 70, respawn: 75, update_health: 97, held_item_slot: 98, start_configuration: 111, system_chat: 114 },
-    c2s: { teleport_confirm: 0, configuration_acknowledged: 15, keep_alive: 27, position: 29, position_look: 30, look: 31, flying: 32, pong: 44, held_item_slot: 52 },
+    s2c: { spawn_entity: 1, chunk_batch_finished: 11, chunk_batch_start: 12, window_items: 18, set_slot: 20, unload_chunk: 33, keep_alive: 38, map_chunk: 39, login: 43, ping: 54, player_info: 63, position: 65, entity_destroy: 70, respawn: 75, update_health: 97, held_item_slot: 98, start_configuration: 111, system_chat: 114 },
+    c2s: { teleport_confirm: 0, chunk_batch_received: 10, configuration_acknowledged: 15, keep_alive: 27, position: 29, position_look: 30, look: 31, flying: 32, pong: 44, held_item_slot: 52 },
   },
   773: {
     hasConfig: true, cfgFinish: 3, cfgKeepAlive: 4, cfgPing: 5, newPos: true, unloadReversed: true,
-    s2c: { spawn_entity: 1, window_items: 18, set_slot: 20, unload_chunk: 37, keep_alive: 43, map_chunk: 44, login: 48, ping: 59, player_info: 68, position: 70, entity_destroy: 75, respawn: 80, update_health: 102, held_item_slot: 103, start_configuration: 116, system_chat: 119 },
-    c2s: { teleport_confirm: 0, configuration_acknowledged: 15, keep_alive: 27, position: 29, position_look: 30, look: 31, flying: 32, pong: 44, held_item_slot: 52 },
+    s2c: { spawn_entity: 1, chunk_batch_finished: 11, chunk_batch_start: 12, window_items: 18, set_slot: 20, unload_chunk: 37, keep_alive: 43, map_chunk: 44, login: 48, ping: 59, player_info: 68, position: 70, entity_destroy: 75, respawn: 80, update_health: 102, held_item_slot: 103, start_configuration: 116, system_chat: 119 },
+    c2s: { teleport_confirm: 0, chunk_batch_received: 10, configuration_acknowledged: 15, keep_alive: 27, position: 29, position_look: 30, look: 31, flying: 32, pong: 44, held_item_slot: 52 },
   },
   774: {
     hasConfig: true, cfgFinish: 3, cfgKeepAlive: 4, cfgPing: 5, newPos: true, unloadReversed: true,
-    s2c: { spawn_entity: 1, window_items: 18, set_slot: 20, unload_chunk: 37, keep_alive: 43, map_chunk: 44, login: 48, ping: 59, player_info: 68, position: 70, entity_destroy: 75, respawn: 80, update_health: 102, held_item_slot: 103, start_configuration: 116, system_chat: 119 },
-    c2s: { teleport_confirm: 0, configuration_acknowledged: 15, keep_alive: 27, position: 29, position_look: 30, look: 31, flying: 32, pong: 44, held_item_slot: 52 },
+    s2c: { spawn_entity: 1, chunk_batch_finished: 11, chunk_batch_start: 12, window_items: 18, set_slot: 20, unload_chunk: 37, keep_alive: 43, map_chunk: 44, login: 48, ping: 59, player_info: 68, position: 70, entity_destroy: 75, respawn: 80, update_health: 102, held_item_slot: 103, start_configuration: 116, system_chat: 119 },
+    c2s: { teleport_confirm: 0, chunk_batch_received: 10, configuration_acknowledged: 15, keep_alive: 27, position: 29, position_look: 30, look: 31, flying: 32, pong: 44, held_item_slot: 52 },
   },
 };
 
@@ -454,6 +500,9 @@ function getLocalSnapshot() {
     sharedSession: config.sharedSession,
     singlePcOnly: SINGLE_PC_ONLY,
     hwid: MACHINE_HWID,
+    licenseKey: LICENSE_KEY || 'DEMO-LOCAL',
+    planIsTrial: runtimePlanIsTrial,
+    planUntil: runtimePlanUntil,
     nodesRunning: true,
     localAgent: {
       connected: true,
@@ -1016,6 +1065,7 @@ interface ClientEntry {
   stat: StatBlock;
   phase: 'login' | 'config' | 'play';
   awaitingConfigAck: boolean;
+  pendingSyntheticBatches: number;
   c2sBuf: Buffer;
   waiters: Array<() => void>;
   pendingConfigFrames: Buffer[];
@@ -1023,8 +1073,10 @@ interface ClientEntry {
 }
 
 let activeSharedSession: SharedUpstreamSession | null = null;
+let pendingSharedSessionInit: { key: string; promise: Promise<SharedUpstreamSession> } | null = null;
 
 class SharedUpstreamSession {
+  targetKey: string;
   targetServer: string;
   proto: number | null;
   spec: ProtoSpec;
@@ -1035,6 +1087,7 @@ class SharedUpstreamSession {
   compressionThreshold = -1;
   loginSuccessPayload: Buffer | null = null;
   configPackets: Buffer[] = [];
+  configFinishPacket: Buffer | null = null;
   configDone: boolean;
   joinPacket: Buffer | null = null;
   setupPackets: Buffer[] = [];
@@ -1056,8 +1109,10 @@ class SharedUpstreamSession {
   playWaiters: Array<() => void> = [];
   sentConfigAck = false;
   sentPlayFinish = false;
+  pendingServerChunkBatches = 0;
 
-  constructor(targetServer: string, proto: number | null, remote: net.Socket, remoteLeftover: Buffer) {
+  constructor(targetKey: string, targetServer: string, proto: number | null, remote: net.Socket, remoteLeftover: Buffer) {
+    this.targetKey = targetKey;
     this.targetServer = targetServer;
     this.proto = proto;
     this.spec = getProtoSpec(proto);
@@ -1066,7 +1121,10 @@ class SharedUpstreamSession {
 
     remote.on('data', (chunk: Buffer) => this.handleServerChunk(chunk));
     remote.on('close', () => this.destroy());
-    remote.on('error', () => this.destroy());
+    remote.on('error', (err: Error) => {
+      logEvent('system', 'warn', `[Соединение с сервером] ${err.message}`);
+      this.destroy();
+    });
 
     if (remoteLeftover && remoteLeftover.length > 0) {
       this.handleServerChunk(remoteLeftover);
@@ -1079,7 +1137,7 @@ class SharedUpstreamSession {
     for (const fn of w) fn();
   }
 
-  async waitForPlayReady(timeoutMs = 10000) {
+  async waitForPlayReady(timeoutMs = 15000) {
     const deadline = Date.now() + timeoutMs;
     while (!this.closed && !this.encrypted && !(this.phase === 'play' && this.joinPacket)) {
       const rem = deadline - Date.now();
@@ -1097,6 +1155,7 @@ class SharedUpstreamSession {
 
   resetWorldCaches() {
     this.configPackets = [];
+    this.configFinishPacket = null;
     this.configDone = false;
     this.joinPacket = null;
     this.setupPackets = [];
@@ -1107,6 +1166,7 @@ class SharedUpstreamSession {
     this.heldItemPacket = null;
     this.chunks.clear();
     this.entities.clear();
+    this.pendingServerChunkBatches = 0;
   }
 
   writeClient(entry: ClientEntry, rawFrame: Buffer) {
@@ -1205,11 +1265,13 @@ class SharedUpstreamSession {
           }
         } else if (currentPhase === 'config') {
           const isKeepOrPing = pkt.id === this.spec.cfgKeepAlive || pkt.id === this.spec.cfgPing;
-          if (!isKeepOrPing) this.configPackets.push(Buffer.from(rawPacket));
           this.deliverServerFrame(rawPacket, 'config');
           if (pkt.id === this.spec.cfgFinish) {
+            this.configFinishPacket = Buffer.from(rawPacket);
             this.configDone = true;
             this.phase = 'play';
+          } else if (!isKeepOrPing) {
+            this.configPackets.push(Buffer.from(rawPacket));
           }
           continue;
         } else if (currentPhase === 'play') {
@@ -1224,14 +1286,22 @@ class SharedUpstreamSession {
               if (entry.phase === 'play') entry.awaitingConfigAck = true;
             }
             continue;
-          } else if (pkt.id === s2c.login && !this.joinPacket) {
+          } else if (pkt.id === s2c.login) {
             this.joinPacket = Buffer.from(rawPacket);
+            this.setupPackets = [];
+            this.respawnPacket = null;
+            this.chunks.clear();
+            this.entities.clear();
+            this.pendingServerChunkBatches = 0;
             this.wakePlayWaiters();
           } else if (pkt.id === s2c.respawn) {
             this.respawnPacket = Buffer.from(rawPacket);
             this.setupPackets = [];
             this.chunks.clear();
             this.entities.clear();
+            this.pendingServerChunkBatches = 0;
+          } else if (pkt.id === s2c.chunk_batch_finished) {
+            this.pendingServerChunkBatches = Math.min(32, this.pendingServerChunkBatches + 1);
           } else if (pkt.id === s2c.map_chunk && pkt.payload.length >= 8) {
             const cx = pkt.payload.readInt32BE(0);
             const cz = pkt.payload.readInt32BE(4);
@@ -1294,8 +1364,10 @@ class SharedUpstreamSession {
           } else if (
             pkt.id !== s2c.keep_alive &&
             pkt.id !== s2c.ping &&
+            pkt.id !== s2c.chunk_batch_start &&
+            pkt.id !== s2c.chunk_batch_finished &&
             !((this.proto ?? 0) >= 762 && pkt.id === 0) &&
-            this.setupPackets.length < 48
+            this.setupPackets.length < 80
           ) {
             this.setupPackets.push(Buffer.from(rawPacket));
           }
@@ -1435,6 +1507,7 @@ class SharedUpstreamSession {
       stat,
       phase: 'login',
       awaitingConfigAck: false,
+      pendingSyntheticBatches: 0,
       c2sBuf: Buffer.alloc(0),
       waiters: [],
       pendingConfigFrames: [],
@@ -1481,6 +1554,7 @@ class SharedUpstreamSession {
       stat,
       phase: 'login',
       awaitingConfigAck: false,
+      pendingSyntheticBatches: 0,
       c2sBuf: Buffer.from(initialTail),
       waiters: [],
       pendingConfigFrames: [],
@@ -1541,6 +1615,16 @@ class SharedUpstreamSession {
     const loginStart = await readNextFrame(5000, -1);
     if (!loginStart) throw new Error('EOF');
 
+    // Wait until the single upstream connection has completed config & entered play
+    // BEFORE replaying Login Success / Config packets to Client B.
+    if (this.phase !== 'play' || !this.joinPacket) {
+      await this.waitForPlayReady(15000);
+    }
+    if (socket.destroyed || this.closed) throw new Error('EOF');
+    if (this.encrypted) {
+      throw new Error('Server enabled online-mode encryption; cannot share session');
+    }
+
     if (this.compressionThreshold >= 0) {
       this.writeClient(entry, encodeMcFrame(0x03, writeVarInt(this.compressionThreshold), -1));
     }
@@ -1557,27 +1641,55 @@ class SharedUpstreamSession {
       for (const cfgFrame of this.configPackets) {
         this.writeClient(entry, cfgFrame);
       }
+      const finishFrame =
+        this.configFinishPacket ||
+        encodeMcFrame(this.spec.cfgFinish ?? 3, Buffer.alloc(0), this.compressionThreshold);
+      this.writeClient(entry, finishFrame);
+
       while (!socket.destroyed) {
-        const pkt = await readNextFrame(10000, this.compressionThreshold);
+        const pkt = await readNextFrame(12000, this.compressionThreshold);
         if (pkt && pkt.id === this.spec.cfgFinish && pkt.payload.length === 0) break;
       }
     }
 
     if (socket.destroyed || this.closed) throw new Error('EOF');
-
     if (this.phase !== 'play' || !this.joinPacket) {
-      await this.waitForPlayReady(10000);
+      await this.waitForPlayReady(15000);
     }
+    if (socket.destroyed || this.closed) throw new Error('EOF');
 
     entry.phase = 'play';
     if (this.joinPacket) this.writeClient(entry, this.joinPacket);
-    for (const sp of this.setupPackets) this.writeClient(entry, sp);
     if (this.respawnPacket) this.writeClient(entry, this.respawnPacket);
+    for (const sp of this.setupPackets) this.writeClient(entry, sp);
     for (const pi of this.playerInfoPackets) this.writeClient(entry, pi);
     for (const inv of this.inventoryPackets) this.writeClient(entry, inv);
     if (this.healthPacket) this.writeClient(entry, this.healthPacket);
     if (this.heldItemPacket) this.writeClient(entry, this.heldItemPacket);
+
+    const hasChunkBatch =
+      this.spec.s2c.chunk_batch_start !== undefined &&
+      this.spec.s2c.chunk_batch_finished !== undefined &&
+      this.chunks.size > 0;
+    if (hasChunkBatch) {
+      entry.pendingSyntheticBatches += 1;
+      this.writeClient(
+        entry,
+        encodeMcFrame(this.spec.s2c.chunk_batch_start!, Buffer.alloc(0), this.compressionThreshold)
+      );
+    }
     for (const ch of this.chunks.values()) this.writeClient(entry, ch);
+    if (hasChunkBatch) {
+      this.writeClient(
+        entry,
+        encodeMcFrame(
+          this.spec.s2c.chunk_batch_finished!,
+          writeVarInt(this.chunks.size),
+          this.compressionThreshold
+        )
+      );
+    }
+
     for (const ent of this.entities.values()) this.writeClient(entry, ent);
     for (const msg of this.recentChatPackets) this.writeClient(entry, msg);
 
@@ -1592,7 +1704,7 @@ class SharedUpstreamSession {
 
     attachedInSession = true;
     this.clients.add(entry);
-    logEvent('focus', 'success', `[${label} · ATTACHED] Вход в общую сессию (${this.chunks.size} чанков, без кика)`);
+    logEvent('focus', 'success', `[${label} · ОБЩАЯ СЕССИЯ] Вошёл в мир (${this.chunks.size} чанков, 1 сокет на сервере)`);
 
     if (entry.c2sBuf.length > 0) {
       const rest = entry.c2sBuf;
@@ -1623,21 +1735,22 @@ class SharedUpstreamSession {
       } catch {}
 
       if (!pkt) continue;
-      const isActive = !config.controlLock || config.activeClient === entry.clientId || this.clients.size === 1;
+      const isController = entry.clientId === config.activeClient || this.clients.size === 1;
+      const isActive = !config.controlLock || isController;
 
       if (entry.phase === 'login') {
         if (pkt.id === 0x03 && this.spec.hasConfig) {
           entry.phase = 'config';
-          if (entry.clientId === config.activeClient || this.clients.size === 1) {
+          if (isController && !this.remote.destroyed) {
             entry.stat.bytesOut += rawPacket.length;
-            if (!this.remote.destroyed) this.remote.write(rawPacket);
+            this.remote.write(rawPacket);
           }
           this.flushPending(entry.pendingConfigFrames, entry);
           continue;
         }
-        if (entry.clientId === config.activeClient || this.clients.size === 1) {
+        if (isController && this.phase === 'login' && !this.remote.destroyed) {
           entry.stat.bytesOut += rawPacket.length;
-          if (!this.remote.destroyed) this.remote.write(rawPacket);
+          this.remote.write(rawPacket);
         }
       } else if (entry.phase === 'config') {
         if (pkt.id === this.spec.cfgFinish && pkt.payload.length === 0) {
@@ -1656,7 +1769,7 @@ class SharedUpstreamSession {
             entry.stat.bytesOut += rawPacket.length;
             this.remote.write(rawPacket);
           }
-        } else if (isActive && !this.remote.destroyed) {
+        } else if (isActive && (this.phase === 'config' || !this.sentPlayFinish) && !this.remote.destroyed) {
           entry.stat.bytesOut += rawPacket.length;
           this.remote.write(rawPacket);
         }
@@ -1672,6 +1785,28 @@ class SharedUpstreamSession {
           this.flushPending(entry.pendingConfigFrames, entry);
           continue;
         }
+
+        // Never forward synthetic teleport confirmations (>= 900000) to the Minecraft server
+        if (pkt.id === this.spec.c2s.teleport_confirm) {
+          try {
+            const tpInfo = readVarInt(pkt.payload, 0);
+            if (tpInfo && tpInfo.value >= 900000) continue;
+          } catch {}
+        }
+
+        // Never forward synthetic or duplicate Chunk Batch Received acks to the server
+        if (
+          this.spec.c2s.chunk_batch_received !== undefined &&
+          pkt.id === this.spec.c2s.chunk_batch_received
+        ) {
+          if (entry.pendingSyntheticBatches > 0) {
+            entry.pendingSyntheticBatches -= 1;
+            continue;
+          }
+          if (!isController || this.pendingServerChunkBatches <= 0) continue;
+          this.pendingServerChunkBatches -= 1;
+        }
+
         const dedupe = this.dedupeKeepAliveOrPing(pkt.id, pkt.payload, false);
         if (dedupe.handled) {
           if (dedupe.forward && !this.remote.destroyed) {
@@ -1680,6 +1815,7 @@ class SharedUpstreamSession {
           }
           continue;
         }
+
         if (isActive) {
           this.mirrorMoveToViewers(entry, pkt.id, pkt.payload);
           if (!this.remote.destroyed) {
@@ -1831,12 +1967,19 @@ function startBridge(
       const nickToUse = current.overrideNickname ? current.nickname : '';
       const protoToUse = MC_PROTOCOL_MAP[current.mcVersion] ?? null;
       const prePeek = rewriteMcHandshakeAndLogin(Buffer.concat(pendingChunks), target.host, target.port, nickToUse, protoToUse);
+      const targetKey = `${target.host.toLowerCase()}:${target.port}`;
 
       if (prePeek.nextState === 2 && config.sharedSession) {
+        if (pendingSharedSessionInit && pendingSharedSessionInit.key === targetKey) {
+          try {
+            await pendingSharedSessionInit.promise;
+          } catch {}
+        }
+
         if (
           activeSharedSession &&
           !activeSharedSession.closed &&
-          activeSharedSession.targetServer === current.targetServer
+          activeSharedSession.targetKey === targetKey
         ) {
           const existing = activeSharedSession;
           stat.totalConnections += 1;
@@ -1844,16 +1987,16 @@ function startBridge(
           counted = true;
           broadcastLocal();
 
-          await existing.waitForPlayReady(10000);
+          await existing.waitForPlayReady(15000);
           if (closed) {
             closeClientOnly();
             return;
           }
           if (existing.encrypted) {
-            throw new Error('Server enabled online-mode encryption; cannot share session');
+            throw new Error('Сервер использует лицензионное шифрование (online-mode); общая сессия невозможна');
           }
           if (prePeek.proto && existing.proto && prePeek.proto !== existing.proto) {
-            const msg = `DualLink: используйте одинаковую версию Minecraft на обоих клиентах (${prePeek.proto} != ${existing.proto})`;
+            const msg = `MIMIC: выберите одинаковую версию Minecraft на обоих клиентах (${prePeek.proto} != ${existing.proto})`;
             client.write(buildLoginDisconnectPacket(msg, -1));
             closeClientOnly();
             return;
@@ -1872,39 +2015,63 @@ function startBridge(
           return;
         }
 
-        const opened = await openUpstreamSocket(target, upstream);
-        if (closed) {
-          opened.socket.destroy();
+        let resolvePendingInit!: (s: SharedUpstreamSession) => void;
+        let rejectPendingInit!: (e: unknown) => void;
+        const initPromise = new Promise<SharedUpstreamSession>((res, rej) => {
+          resolvePendingInit = res;
+          rejectPendingInit = rej;
+        });
+        pendingSharedSessionInit = { key: targetKey, promise: initPromise };
+
+        try {
+          const opened = await openUpstreamSocket(target, upstream);
+          if (closed) {
+            opened.socket.destroy();
+            throw new Error('EOF');
+          }
+
+          client.off('data', onPendingData);
+          const finalBuf = Buffer.concat(pendingChunks);
+          pendingChunks.length = 0;
+          const patched = rewriteMcHandshakeAndLogin(finalBuf, target.host, target.port, nickToUse, protoToUse);
+          if (patched.playerName) lastDetectedPlayer = patched.playerName;
+
+          stat.totalConnections += 1;
+          stat.activeConnections += 1;
+          counted = true;
+          broadcastLocal();
+
+          const session = new SharedUpstreamSession(
+            targetKey,
+            current.targetServer,
+            patched.proto,
+            opened.socket,
+            opened.leftover
+          );
+          activeSharedSession = session;
+          resolvePendingInit(session);
+
+          client.off('close', closeBoth);
+          client.off('error', closeBoth);
+          client.on('close', closeClientOnly);
+          client.on('error', closeClientOnly);
+
+          const role = config.activeClient === clientId ? 'ACTIVE' : 'VIEWER';
+          logEvent(
+            statKey === 'A' ? 'node-a' : 'node-b',
+            'success',
+            `[${label} · ${role} · SHARED] ${patched.playerName || 'Player'} -> ${target.host}:${target.port}`
+          );
+          session.attachPrimaryClient(client, clientId, label, stat, patched.buf);
           return;
+        } catch (err) {
+          rejectPendingInit(err);
+          throw err;
+        } finally {
+          if (pendingSharedSessionInit?.promise === initPromise) {
+            pendingSharedSessionInit = null;
+          }
         }
-
-        client.off('data', onPendingData);
-        const finalBuf = Buffer.concat(pendingChunks);
-        pendingChunks.length = 0;
-        const patched = rewriteMcHandshakeAndLogin(finalBuf, target.host, target.port, nickToUse, protoToUse);
-        if (patched.playerName) lastDetectedPlayer = patched.playerName;
-
-        stat.totalConnections += 1;
-        stat.activeConnections += 1;
-        counted = true;
-        broadcastLocal();
-
-        const session = new SharedUpstreamSession(current.targetServer, patched.proto, opened.socket, opened.leftover);
-        activeSharedSession = session;
-
-        client.off('close', closeBoth);
-        client.off('error', closeBoth);
-        client.on('close', closeClientOnly);
-        client.on('error', closeClientOnly);
-
-        const role = config.activeClient === clientId ? 'ACTIVE' : 'VIEWER';
-        logEvent(
-          statKey === 'A' ? 'node-a' : 'node-b',
-          'success',
-          `[${label} · ${role} · SHARED] ${patched.playerName || 'Player'} -> ${target.host}:${target.port}`
-        );
-        session.attachPrimaryClient(client, clientId, label, stat, patched.buf);
-        return;
       }
 
       const opened = await openUpstreamSocket(target, upstream);
@@ -2009,6 +2176,22 @@ function switchActiveClient(nextClient?: 'CLIENT A' | 'CLIENT B') {
       : 'CLIENT A';
   config.activeClient = next;
   stateVersion += 1;
+
+  if (activeSharedSession && !activeSharedSession.closed && activeSharedSession.phase === 'play') {
+    const posFrame = buildPositionFrame(
+      activeSharedSession.proto,
+      activeSharedSession.spec.s2c.position,
+      activeSharedSession.lastPos,
+      ++activeSharedSession.syntheticTpId,
+      activeSharedSession.compressionThreshold
+    );
+    for (const entry of activeSharedSession.clients) {
+      if (entry.clientId === next && entry.phase === 'play') {
+        activeSharedSession.writeClient(entry, posFrame);
+      }
+    }
+  }
+
   logEvent('focus', 'info', `[>] Управление -> ${config.activeClient}`);
 }
 
@@ -2082,6 +2265,15 @@ function startControlServer() {
       return;
     }
 
+    if (req.method === 'POST' && url.pathname === '/api/logs/clear') {
+      localLogs.length = 0;
+      stateVersion += 1;
+      broadcastLocal();
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(getLocalSnapshot()));
+      return;
+    }
+
     res.writeHead(404);
     res.end();
   });
@@ -2125,7 +2317,8 @@ function startWindowsGlobalHotkeyWatcher() {
 }
 
 console.log('====================================================');
-console.log(' DualLink Windows Edition (.exe)');
+console.log(' MIMIC v4.3 · Windows Edition (.exe)');
+console.log(` Лицензия    : ${LICENSE_KEY || 'Локальный режим'}`);
 console.log(` Защита 1 ПК : ${SINGLE_PC_ONLY ? 'ВКЛЮЧЕНА (127.0.0.1 + HWID)' : 'LAN режим'}`);
 console.log(` HWID ПК     : ${MACHINE_HWID}`);
 console.log(` Client A IP : 127.0.0.1:${config.nodeA.listenPort}`);

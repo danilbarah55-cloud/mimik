@@ -1,0 +1,1218 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MIMIC — два клиента, один аккаунт</title>
+<meta name="description" content="MIMIC синхронизирует два клиента Minecraft: играешь на ПК с читами, а на втором устройстве открыта чистая копия игры. На проверке одно нажатие переносит управление." />
+<meta property="og:title" content="MIMIC — играй с читами, проверяйся с чистого ПК" />
+<meta property="og:description" content="Два клиента Minecraft синхронно, смена управляющего в один клик и чистое второе устройство для проверки." />
+<meta property="og:type" content="website" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23000'/%3E%3Cpath d='M9 6c8 4 6 16 14 20M23 6c-8 4-6 16-14 20' stroke='%23EDEDED' stroke-width='2.2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="css/style.css?v=8" />
+</head>
+<body>
+<header class="nav" id="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top" aria-label="MIMIC — на главную">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M9 5.5c8.5 4 6.5 17 15 21" />
+        <path d="M23 5.5c-8.5 4-6.5 17-15 21" />
+        <path d="M11.6 11.5h8.9M11.5 20.5h9" opacity=".55" />
+      </svg>
+      <span class="brand-text">MIMIC<em>sync</em></span>
+    </a>
+
+    <nav class="nav-links" id="navLinks" aria-label="Основная навигация">
+      <a href="#how">Как работает</a>
+      <a href="#check">Что видит проверяющий</a>
+      <a href="#features">Возможности</a>
+      <a href="#pricing">Тарифы</a>
+      <a href="#faq">FAQ</a>
+      <button class="nav-mobile-login" type="button" data-auth-open id="mobileLogin">Войти в аккаунт</button>
+    </nav>
+
+    <div class="nav-actions">
+      <button class="btn btn-quiet nav-login" type="button" id="loginBtn" data-auth-open>Войти</button>
+
+      <div class="account" id="account" hidden>
+        <button class="account-btn" type="button" id="accountBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="accountMenu">
+          <span class="account-ava" id="accountAva">M</span>
+          <span class="account-name" id="accountName">аккаунт</span>
+          <svg class="account-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="account-menu" id="accountMenu" role="menu" aria-label="Аккаунт">
+          <div class="account-menu-head">
+            <b id="menuName">аккаунт</b>
+            <span id="menuPlan">подписка не активна</span>
+          </div>
+          <button type="button" role="menuitem" id="openCabinet">Личный кабинет</button>
+          <button type="button" role="menuitem" id="menuPay">Оплатить подписку</button>
+          <button type="button" role="menuitem" id="menuLogout">Выйти</button>
+        </div>
+      </div>
+
+      <a class="btn btn-primary btn-sm" href="#pricing" id="navBuy" data-buy>
+        Купить
+      </a>
+      <button class="burger" id="burger" aria-label="Меню" aria-expanded="false" aria-controls="navLinks">
+        <span></span><span></span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- HERO -->
+  <section class="hero">
+    <div class="wrap hero-inner">
+      <div class="hero-copy">
+        <div class="eyebrow" data-load="1">
+          <span class="pulse-dot"></span>
+          <span>v4.3 · два ПК · один аккаунт</span>
+          <span class="eyebrow-new">new</span>
+        </div>
+
+        <h1 class="hero-title">
+          <span class="line"><span>Играй с читами.</span></span>
+          <span class="line"><span>Проверяйся</span></span>
+          <span class="line"><span><em>с&nbsp;чистого ПК.</em></span></span>
+        </h1>
+
+        <p class="hero-sub" data-load="2">
+          MIMIC держит два клиента Minecraft синхронно: на основном компьютере — твой клиент,
+          на ноутбуке — чистая копия игры. На проверке одно нажатие переносит управление.
+        </p>
+
+        <div class="hero-cta" data-load="3">
+          <a class="btn btn-primary" href="#pricing" data-buy>Купить доступ</a>
+          <a class="btn btn-ghost" href="#how">
+            Как это работает
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m0 0-5-5m5 5-5 5"/></svg>
+          </a>
+        </div>
+
+        <p class="hero-price" data-load="4"><b>799 ₽</b> за 30 дней · одна подписка · без автоплатежа</p>
+
+        <div class="hero-meta" data-load="4">
+          <span>Windows 10 / 11</span>
+          <i></i>
+          <span>Java Edition</span>
+          <i></i>
+          <span>12 МБ</span>
+        </div>
+      </div>
+
+      <div class="hero-visual" data-load="3">
+        <div class="gui-window sync-window" id="syncWin">
+          <div class="gui-bar">
+            <div class="gui-dots"><i></i><i></i><i></i></div>
+            <div class="gui-name">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 5.5c8.5 4 6.5 17 15 21"/><path d="M23 5.5c-8.5 4-6.5 17-15 21"/></svg>
+              MIMIC <span>v4.3</span>
+            </div>
+            <div class="gui-hint">2 / 2</div>
+          </div>
+
+          <div class="sync-body">
+            <div class="dev is-master" id="devA">
+              <div class="dev-head">
+                <span class="dev-ico">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="12.5" rx="2"/><path d="M9 20h6M12 16.5V20"/></svg>
+                </span>
+                <div class="dev-title">Рабочий ПК<em>Windows 11 · клиент с модами</em></div>
+                <span class="dev-role is-master" id="roleA">управляющий</span>
+              </div>
+              <div class="dev-rows">
+                <div class="dev-row"><span>ник</span><b>Neo_1337</b></div>
+                <div class="dev-row"><span>сервер</span><b>play.funtime.su</b></div>
+                <div class="dev-row"><span>клиент</span><b>Prime 4.3</b></div>
+              </div>
+            </div>
+
+            <div class="sync-link"><i></i><span>sync</span><em>14 ms</em><i></i></div>
+
+            <div class="dev" id="devB">
+              <div class="dev-head">
+                <span class="dev-ico">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4.5" width="16" height="11" rx="1.8"/><path d="M2.5 19h19"/></svg>
+                </span>
+                <div class="dev-title">Ноутбук<em>Windows 11 · чистая система</em></div>
+                <span class="dev-role" id="roleB">трансляция</span>
+              </div>
+              <div class="dev-rows">
+                <div class="dev-row"><span>ник</span><b>Neo_1337</b></div>
+                <div class="dev-row"><span>файлов</span><b>0</b></div>
+                <div class="dev-row"><span>клиент</span><b>Vanilla 1.21.11</b></div>
+              </div>
+            </div>
+          </div>
+
+          <button class="handoff" id="handoff" type="button" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13m0 0-3.5-3.5M17 8l-3.5 3.5M20 16H7m0 0 3.5-3.5M7 16l3.5 3.5"/></svg>
+            Сменить управляющего
+          </button>
+
+          <div class="gui-status">
+            <span><i class="ok"></i>SYNC OK</span>
+            <span>14 MS</span>
+            <span class="gui-status-right" id="syncState">управление: рабочий ПК</span>
+          </div>
+        </div>
+
+        <p class="sync-hint">F8 или кнопка — управление меняется мгновенно</p>
+      </div>
+    </div>
+
+    <div class="wrap hero-stats">
+      <div class="stat"><b>2</b><span>устройства в связке</span></div>
+      <div class="stat"><b>1</b><span>аккаунт без дублей</span></div>
+      <div class="stat"><b data-count="0" data-suffix="">0</b><span>файлов на чистом ПК</span></div>
+      <div class="stat"><b data-count="60" data-suffix="+">0</b><span>обновлений с 2024</span></div>
+    </div>
+  </section>
+
+  <!-- MARQUEE -->
+  <div class="marquee" aria-hidden="true">
+    <div class="marquee-track">
+      <span>Один аккаунт</span><i>✦</i><span>Два ПК</span><i>✦</i><span>Смена управляющего</span><i>✦</i><span>Чистый ноутбук</span><i>✦</i><span>Без переустановок</span><i>✦</i>
+      <span>Один аккаунт</span><i>✦</i><span>Два ПК</span><i>✦</i><span>Смена управляющего</span><i>✦</i><span>Чистый ноутбук</span><i>✦</i><span>Без переустановок</span><i>✦</i>
+    </div>
+  </div>
+
+  <!-- HOW IT WORKS -->
+  <section class="section" id="how">
+    <div class="wrap">
+      <div class="sec-head centered reveal">
+        <div class="label">01 / Как это работает</div>
+        <h2>Четыре шага. <em>Дальше — просто игра.</em></h2>
+        <p class="sec-lead">Один файл на основном ПК, один локальный адрес на втором. Связка живёт, пока открыта игра, и не мешает ни клиенту, ни лаунчеру.</p>
+      </div>
+
+      <div class="steps">
+        <article class="step reveal">
+          <div class="step-num">01</div>
+          <h3>Ставишь на основной ПК</h3>
+          <p>Скачиваешь файл, вводишь ключ и ник. Больше ничего настраивать не нужно.</p>
+        </article>
+        <article class="step reveal" style="--d:70ms">
+          <div class="step-num">02</div>
+          <h3>Подключаешь второй ПК</h3>
+          <p>Открываешь локальный адрес из панели — на ноутбуке запускается чистый клиент с твоим аккаунтом.</p>
+        </article>
+        <article class="step reveal" style="--d:140ms">
+          <div class="step-num">03</div>
+          <h3>Играешь как обычно</h3>
+          <p>Оба клиента синхронны: мир, чат и инвентарь совпадают. Управление остаётся на основном ПК.</p>
+        </article>
+        <article class="step is-key reveal" style="--d:210ms">
+          <div class="step-num">04</div>
+          <h3>На проверке — одно нажатие</h3>
+          <p>Жмёшь «Сменить управляющего» и отправляешь AnyDesk со второго устройства. После проверки возвращаешь всё обратно.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- WHAT CHECKER SEES -->
+  <section class="section section-alt" id="check">
+    <div class="wrap">
+      <div class="sec-head centered reveal">
+        <div class="label">02 / Второе устройство</div>
+        <h2>Что видит <em>проверяющий.</em></h2>
+        <p class="sec-lead">Обычный Windows с официальным клиентом. Ни модов, ни сторонних процессов, ни истории запусков — смотреть просто нечего.</p>
+      </div>
+
+      <div class="tabs-wrap reveal">
+        <div class="tabs" role="tablist" aria-label="Что видно на втором устройстве">
+          <button class="tab is-active" role="tab" aria-selected="true" data-cat="desktop">Рабочий стол</button>
+          <button class="tab" role="tab" aria-selected="false" data-cat="processes">Процессы</button>
+          <button class="tab" role="tab" aria-selected="false" data-cat="mods">Папка mods</button>
+          <button class="tab" role="tab" aria-selected="false" data-cat="history">История</button>
+        </div>
+      </div>
+
+      <div class="panel reveal" id="checkPanel">
+        <div class="panel-bar">
+          <div class="panel-title">MIMIC <span class="slash">/</span> <b id="panelCat">Рабочий стол</b></div>
+          <div class="panel-count">Совпадений: <b>0</b></div>
+        </div>
+        <div class="panel-list" id="checkList" role="group" aria-label="Содержимое второго устройства"></div>
+        <div class="panel-foot">
+          <span><kbd>WIN + E</kbd> проводник</span>
+          <span class="panel-demo">чистая система</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FEATURES -->
+  <section class="section" id="features">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <div class="label">03 / Возможности</div>
+        <h2>Всё, что нужно,<br />чтобы не думать о проверке.</h2>
+      </div>
+
+      <div class="feature-grid">
+        <article class="fcard reveal spotlight">
+          <div class="ficon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.7M20 12a8 8 0 0 1-13.7 5.7"/><path d="M17.5 3.5v3h-3M6.5 20.5v-3h3"/></svg>
+          </div>
+          <h3>Живая синхронизация</h3>
+          <p>Позиция, чат и инвентарь совпадают на обоих клиентах. Задержка — меньше одного тика.</p>
+        </article>
+
+        <article class="fcard reveal spotlight" style="--d:60ms">
+          <div class="ficon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13m0 0-3.5-3.5M17 8l-3.5 3.5M20 16H7m0 0 3.5-3.5M7 16l3.5 3.5"/></svg>
+          </div>
+          <h3>Смена управляющего</h3>
+          <p>Одна кнопка или F8. Управление переходит целиком, без выхода из игры и повторного входа.</p>
+        </article>
+
+        <article class="fcard reveal spotlight" style="--d:120ms">
+          <div class="ficon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+          </div>
+          <h3>Чистое второе устройство</h3>
+          <p>На ноутбуке только официальный клиент и система. Ни файлов, ни процессов, ни следов.</p>
+        </article>
+
+        <article class="fcard reveal spotlight" style="--d:0ms">
+          <div class="ficon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 9v12"/></svg>
+          </div>
+          <h3>Любой клиент</h3>
+          <p>Работает с тем клиентом, с которым ты играешь: Forge, Fabric, любые сборки и версии.</p>
+        </article>
+
+        <article class="fcard reveal spotlight" style="--d:60ms">
+          <div class="ficon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5a7 7 0 0 1 7-7 7 7 0 0 1 7 7"/><path d="M8.5 15.5a3.5 3.5 0 0 1 7 0"/><circle cx="12" cy="19" r="1.2"/></svg>
+          </div>
+          <h3>Локальная связка</h3>
+          <p>Устройства общаются напрямую в твоей сети. Наружу не уходит ничего, кроме самой игры.</p>
+        </article>
+
+        <article class="fcard reveal spotlight" style="--d:120ms">
+          <div class="ficon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 3v4h-4"/></svg>
+          </div>
+          <h3>Живые обновления</h3>
+          <p>Новые версии Minecraft и правки связки выходят без переустановки — файл обновляется сам.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- COMPARISON -->
+  <section class="section section-alt" id="compare">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <div class="label">04 / Сравнение</div>
+        <h2>Ручной обход<br />против <em>MIMIC.</em></h2>
+        <p class="sec-lead">Одно и то же устройство, но разная подготовка. Разница видна в момент, когда проверка уже началась.</p>
+      </div>
+
+      <div class="cmp-scroll reveal">
+        <div class="cmp">
+          <div class="cmp-row cmp-head">
+            <div>Что сравниваем</div>
+            <div>Ручной обход</div>
+            <div class="is-us">MIMIC</div>
+          </div>
+          <div class="cmp-row">
+            <div>Подготовка к проверке</div>
+            <div>20–30 минут чистки логов и папок</div>
+            <div class="cmp-us">Всё готово заранее</div>
+          </div>
+          <div class="cmp-row">
+            <div>Смена устройства</div>
+            <div>Выход из игры и повторный вход</div>
+            <div class="cmp-us">Мгновенно, без разрыва</div>
+          </div>
+          <div class="cmp-row">
+            <div>Следы на чистом ПК</div>
+            <div>Зависит от аккуратности</div>
+            <div class="cmp-us">Их нет с самого начала</div>
+          </div>
+          <div class="cmp-row">
+            <div>После проверки</div>
+            <div>Собирать всё обратно вручную</div>
+            <div class="cmp-us">Одна кнопка — и играешь</div>
+          </div>
+          <div class="cmp-row">
+            <div>Новая версия игры</div>
+            <div>Приходится ждать новый способ</div>
+            <div class="cmp-us">Обновление в день релиза</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PRICING -->
+  <section class="section" id="pricing">
+    <div class="wrap">
+      <div class="sec-head centered reveal">
+        <div class="label">05 / Тарифы</div>
+        <h2>Одна подписка.</h2>
+        <p class="sec-lead">799 ₽ в месяц за связку двух устройств, обновления и поддержку. Без пробных периодов и дополнительных тарифов.</p>
+      </div>
+
+      <div class="price-single reveal">
+        <article class="pcard">
+          <div class="pcard-top">
+            <div class="pname">Подписка</div>
+            <div class="pprice"><b>799 ₽</b><span>/ месяц</span></div>
+            <p class="pdesc">Доступ к файлу синхронизации на всё время подписки.</p>
+          </div>
+          <ul class="plist">
+            <li>Два устройства в связке</li>
+            <li>Смена управляющего кнопкой и по F8</li>
+            <li>Обновления под новые версии Minecraft</li>
+            <li>Инструкция по настройке и прохождению проверки</li>
+            <li>Поддержка в Telegram</li>
+          </ul>
+          <button class="btn btn-primary btn-block" type="button" data-buy id="planBuy">Оформить подписку</button>
+        </article>
+
+        <div class="pay-note">
+          <span>Оплата картой или через СБП</span><i></i>
+          <span>Активация сразу после оплаты</span><i></i>
+          <span>Отмена в любой момент</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- UPDATES -->
+  <section class="section section-alt" id="updates">
+    <div class="wrap updates-wrap">
+      <div class="sec-head reveal">
+        <div class="label">06 / Обновления</div>
+        <h2>Версия<br />за версией.</h2>
+        <p class="sec-lead">Minecraft обновляется — связка обновляется вместе с ним. Никаких «скоро», только даты и изменения.</p>
+        <a class="link-arrow" href="#">Все обновления <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m0 0-5-5m5 5-5 5"/></svg></a>
+      </div>
+
+      <div class="log">
+        <article class="log-item reveal">
+          <div class="log-meta"><span class="ver">v4.3</span><span class="date">6 декабря 2026</span></div>
+          <div class="log-body">
+            <h3>Minecraft 1.21.11</h3>
+            <p>Поддержка свежей версии, смена управляющего стала быстрее, новый экран статуса связки.</p>
+            <div class="tags"><span>новое</span><span>клиент</span></div>
+          </div>
+        </article>
+
+        <article class="log-item reveal">
+          <div class="log-meta"><span class="ver">v4.2</span><span class="date">18 ноября 2026</span></div>
+          <div class="log-body">
+            <h3>Связка без настроек</h3>
+            <p>Автоподбор адреса для второго устройства, если сеть не отдаёт привычный локальный IP.</p>
+            <div class="tags"><span>улучшение</span></div>
+          </div>
+        </article>
+
+        <article class="log-item reveal">
+          <div class="log-meta"><span class="ver">v4.1</span><span class="date">2 ноября 2026</span></div>
+          <div class="log-body">
+            <h3>Стабильность</h3>
+            <p>Починили разрывы при сворачивании игры, добавили поддержку сборок на Fabric 1.21.</p>
+            <div class="tags"><span>фикс</span><span>fabric</span></div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- REVIEWS -->
+  <section class="quotes">
+    <div class="wrap quote-grid">
+      <figure class="quote reveal">
+        <blockquote>«Проверку прошёл с первого раза: модератор смотрел минут десять и отпустил. На ноутбуке вообще нечего было найти.»</blockquote>
+        <figcaption><span class="q-avatar">k</span><b>k1r4</b><em>Telegram</em></figcaption>
+      </figure>
+      <figure class="quote reveal" style="--d:80ms">
+        <blockquote>«Раньше перед каждой проверкой чистил логи и папки. Теперь просто жму смену управляющего — и всё.»</blockquote>
+        <figcaption><span class="q-avatar">n</span><b>nyx</b><em>Discord</em></figcaption>
+      </figure>
+      <figure class="quote reveal" style="--d:160ms">
+        <blockquote>«Связал два ПК минут за пять по инструкции. Второй — старый ноутбук, тянет спокойно.»</blockquote>
+        <figcaption><span class="q-avatar">s</span><b>sova</b><em>VK</em></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section class="section" id="faq">
+    <div class="wrap faq-wrap">
+      <div class="sec-head reveal">
+        <div class="label">07 / Вопросы</div>
+        <h2>Коротко<br />о главном.</h2>
+      </div>
+
+      <div class="faq reveal">
+        <details>
+          <summary>Нужен ли второй компьютер?<span class="plus"></span></summary>
+          <div class="faq-body">Да, для связки нужны два устройства: на одном ты играешь, второе остаётся чистым. Подойдёт любой ноутбук или второй ПК с Windows 10 или 11 — мощная видеокарта там не нужна.</div>
+        </details>
+        <details>
+          <summary>Что именно видит проверяющий?<span class="plus"></span></summary>
+          <div class="faq-body">Второе устройство — чистая система с официальным клиентом. Порядок действий на проверке и что стоит закрыть перед подключением, расписано в инструкции, которая идёт вместе с ключом.</div>
+        </details>
+        <details>
+          <summary>Работает ли с любым чит-клиентом?<span class="plus"></span></summary>
+          <div class="faq-body">Да. MIMIC не встраивается в твой клиент и не трогает его файлы — он синхронизирует саму игровую сессию. Играй с тем клиентом, к которому привык.</div>
+        </details>
+        <details>
+          <summary>Какие версии Minecraft поддерживаются?<span class="plus"></span></summary>
+          <div class="faq-body">Java Edition от 1.8.9 до 1.21.11, включая сборки на Forge и Fabric. Список версий обновляется в день релиза игры.</div>
+        </details>
+        <details>
+          <summary>Как проходит оплата и активация?<span class="plus"></span></summary>
+          <div class="faq-body">Картой или через СБП по QR-коду. Ключ появляется в личном кабинете сразу после оплаты, активация занимает около минуты.</div>
+        </details>
+        <details>
+          <summary>Зачем нужен аккаунт?<span class="plus"></span></summary>
+          <div class="faq-body">Ключ и подписка привязаны к аккаунту: в кабинете видно срок подписки, подключённые устройства и ключ доступа. После входа кабинет открывается сразу.</div>
+        </details>
+        <details>
+          <summary>Можно ли вернуть деньги?<span class="plus"></span></summary>
+          <div class="faq-body">Да, в течение 48 часов после покупки, если ключ ни разу не активировался. Напиши в поддержку — вернём без вопросов.</div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- CTA -->
+  <section class="final">
+    <div class="wrap final-inner reveal">
+      <div class="label">Подписка</div>
+      <h2>Два ПК. Один аккаунт.</h2>
+      <p>Подключайся, связывай устройства и играй спокойно.<br />799 ₽ в месяц, без пробных периодов.</p>
+      <a class="btn btn-primary btn-lg" href="#pricing" data-buy>Оформить подписку</a>
+      <div class="final-meta">Windows 10 / 11 · Java Edition · v4.3</div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer-top">
+      <div class="footer-brand">
+        <a class="brand" href="#top">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M9 5.5c8.5 4 6.5 17 15 21"/><path d="M23 5.5c-8.5 4-6.5 17-15 21"/></svg>
+          <span class="brand-text">MIMIC<em>sync</em></span>
+        </a>
+        <p>Синхронизация двух клиентов Minecraft.<br />Сделано игроками для игроков.</p>
+      </div>
+
+      <div class="footer-cols">
+        <div class="fcol">
+          <h4>Продукт</h4>
+          <a href="#how">Как работает</a>
+          <a href="#pricing">Тарифы</a>
+          <a href="#updates">Обновления</a>
+          <a href="#faq">FAQ</a>
+        </div>
+        <div class="fcol">
+          <h4>Сообщество</h4>
+          <a href="#">Telegram</a>
+          <a href="#">Discord</a>
+          <a href="#">YouTube</a>
+          <a href="#">VK</a>
+        </div>
+        <div class="fcol">
+          <h4>Документы</h4>
+          <a href="#">Условия использования</a>
+          <a href="#">Возврат средств</a>
+          <a href="#">Политика конфиденциальности</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer-bottom">
+      <span>© 2026 MIMIC</span>
+      <span>Не связан с Mojang AB и Microsoft. Minecraft — торговая марка Mojang AB. Использование может нарушать правила игровых серверов.</span>
+      <span class="footer-made">сделано с вниманием к деталям</span>
+    </div>
+  </div>
+</footer>
+
+<!-- ============ ACCOUNT / PAYMENT LAYER ============ -->
+<div class="modal-layer" id="modalLayer" hidden>
+  <div class="modal-backdrop" data-close></div>
+
+  <!-- AUTH -->
+  <div class="modal" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authTitle" hidden>
+    <div class="modal-card auth-card">
+      <button class="modal-x" type="button" data-close aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+
+      <div class="auth-head">
+        <h2 id="authTitle">Вход в MIMIC</h2>
+        <p id="authSub">Аккаунт хранит подписку, ключ и связку устройств.</p>
+      </div>
+
+      <div class="seg" role="tablist" aria-label="Вход или регистрация">
+        <button class="seg-btn is-active" type="button" role="tab" aria-selected="true" data-auth="login">Вход</button>
+        <button class="seg-btn" type="button" role="tab" aria-selected="false" data-auth="register">Регистрация</button>
+      </div>
+
+      <button class="google-btn" type="button" id="googleBtn">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M23.5 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.55-5.17 3.55-8.87z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.94-2.91l-3.88-3c-1.08.72-2.45 1.16-4.06 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09A12 12 0 0 0 12 24z"/>
+          <path fill="#FBBC05" d="M5.27 14.29a7.2 7.2 0 0 1 0-4.58V6.62H1.29a12 12 0 0 0 0 10.76l3.98-3.09z"/>
+          <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.62l3.98 3.09C6.22 6.86 8.87 4.75 12 4.75z"/>
+        </svg>
+        Продолжить с Google
+      </button>
+      <p class="google-hint" id="googleHint" hidden></p>
+
+      <div class="or"><span>или по логину</span></div>
+
+      <form id="authForm" novalidate>
+        <label class="field">
+          <span>Логин</span>
+          <input name="login" type="text" inputmode="text" autocomplete="username" spellcheck="false" placeholder="например, neo_1337" />
+        </label>
+
+        <label class="field">
+          <span>Пароль</span>
+          <span class="field-pass">
+            <input name="password" type="password" autocomplete="current-password" placeholder="минимум 8 символов" />
+            <button class="pass-eye" type="button" id="passEye" aria-label="Показать пароль">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3.2"/></svg>
+            </button>
+          </span>
+        </label>
+
+        <div class="auth-error" id="authError" role="alert" hidden></div>
+
+        <button class="btn btn-primary btn-block" type="submit" id="authSubmit">Войти</button>
+      </form>
+
+      <p class="auth-note" id="authNote">Ключ и подписка появятся в кабинете сразу после оплаты.</p>
+    </div>
+  </div>
+
+  <!-- CHECKOUT -->
+  <div class="modal" id="payModal" role="dialog" aria-modal="true" aria-labelledby="payTitle" hidden>
+    <div class="modal-card pay-card" id="payCard">
+      <button class="modal-x" type="button" data-close aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+
+      <div class="pay-grid" id="payForm">
+        <aside class="pay-summary">
+          <div class="label">Оплата</div>
+          <h2 id="payTitle">Подписка MIMIC</h2>
+          <div class="pay-price"><b>799 ₽</b><span>за 30 дней</span></div>
+          <ul class="pay-list">
+            <li><svg class="pay-tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 8.3l3 3 6.2-6.9"/></svg>Два устройства в связке</li>
+            <li><svg class="pay-tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 8.3l3 3 6.2-6.9"/></svg>Ключ доступа и файл синхронизации</li>
+            <li><svg class="pay-tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 8.3l3 3 6.2-6.9"/></svg>Обновления и поддержка в Telegram</li>
+          </ul>
+          <p class="pay-meta">Одна подписка на аккаунт. Автоплатежа нет — продлеваешь вручную.</p>
+          <ol class="pay-steps">
+            <li class="pay-step is-done"><span>01</span>Способ оплаты</li>
+            <li class="pay-step"><span>02</span>Подтверждение</li>
+            <li class="pay-step"><span>03</span>Подписка</li>
+          </ol>
+          <div class="pay-secure">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.2-2.9 7.7-7 9-4.1-1.3-7-4.8-7-9V6l7-3z"/><path d="M8.8 12.2l2.2 2.2 4.2-4.4"/></svg>
+            Платёж проводит ЮKassa. Данные карты не проходят через сайт.
+          </div>
+        </aside>
+
+        <div class="pay-method">
+          <div class="pay-method-head">
+            <span class="pay-status" id="payStatus" hidden><i></i><b>Ожидаем оплату</b></span>
+            <span class="pay-method-note">Без комиссии</span>
+          </div>
+          <div class="pay-tabs" role="tablist" aria-label="Способ оплаты">
+            <button class="pay-tab is-active" type="button" role="tab" aria-selected="true" data-pane="sbp">СБП</button>
+            <button class="pay-tab" type="button" role="tab" aria-selected="false" data-pane="card">Карта</button>
+          </div>
+
+          <div class="pay-pane is-active" data-pane-body="sbp">
+            <div class="pay-notice" id="payNotice" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.2-2.9 7.7-7 9-4.1-1.3-7-4.8-7-9V6l7-3z"/><path d="M12 8v5"/><path d="M12 16.2v.1"/></svg>
+              <div>
+                <b>Приём платежей ещё не подключён</b>
+                <span>Это демонстрация интерфейса. На рабочем сервере здесь появится оплата через СБП или картой.</span>
+              </div>
+            </div>
+            <ul class="pay-soon" id="paySoon" hidden>
+              <li><span>СБП</span>QR-код на компьютере, кнопка банка на телефоне</li>
+              <li><span>Карта</span>оплата на защищённой странице ЮKassa</li>
+              <li><span>Доступ</span>ключ и подписка появляются сразу после оплаты</li>
+            </ul>
+            <div id="sbpQrWrap">
+              <div class="qr-box" id="qrBox" aria-label="QR-код для оплаты через СБП"></div>
+              <p class="pay-hint">Открой приложение банка и отсканируй код. Комиссии нет, деньги приходят сразу.</p>
+            </div>
+
+            <div id="sbpAppWrap" hidden>
+              <a class="btn btn-primary btn-block pay-app" id="sbpApp" href="#">
+                Открыть приложение банка
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
+              </a>
+              <p class="pay-hint pay-hint-app">Подтверди платёж в банке и вернись сюда. Страница обновится сама.</p>
+            </div>
+
+            <div class="pay-timer">
+              <span>Код действует</span>
+              <b id="qrTimer">10:00</b>
+            </div>
+            <div class="auth-error" id="sbpError" hidden></div>
+            <button class="btn btn-primary btn-block" type="button" id="sbpPay" data-pay>Проверить оплату</button>
+            <p class="pay-fine" id="sbpTestNote" hidden></p>
+            <p class="pay-fine pay-fine-safe" id="payFineSafe">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.2-2.9 7.7-7 9-4.1-1.3-7-4.8-7-9V6l7-3z"/></svg>
+              Подписка включится только после подтверждения банком
+            </p>
+          </div>
+
+          <div class="pay-pane" data-pane-body="card">
+            <div id="cardReal" hidden>
+              <p class="pay-hint">Оплата картой проходит на защищённой странице ЮKassa. Данные карты вводятся там и на сайт не попадают.</p>
+              <button class="btn btn-primary btn-block" type="button" id="cardRedirect">Перейти к оплате</button>
+              <p class="pay-fine" id="cardNote">После оплаты вернёшься на сайт — подписка включится автоматически.</p>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <div class="pay-success" id="paySuccess" hidden>
+        <span class="ok-mark">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>
+        </span>
+        <h2>Подписка активна</h2>
+        <p>Ключ уже в личном кабинете. Файл синхронизации и инструкция лежат там же.</p>
+        <div class="ok-key"><span>Ключ доступа</span><code id="okKey">MIMIC-0000-0000-0000</code></div>
+        <button class="btn btn-primary btn-block" type="button" id="goCabinet">Перейти в личный кабинет</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CABINET -->
+  <div class="modal" id="cabinetModal" role="dialog" aria-modal="true" aria-labelledby="cabTitle" hidden>
+    <div class="modal-card cab-card">
+      <button class="modal-x" type="button" data-close aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+
+      <div class="cab-top">
+        <span class="cab-ava" id="cabAva">M</span>
+        <div class="cab-id">
+          <h2 id="cabTitle">Аккаунт</h2>
+          <span id="cabLogin">@login</span>
+        </div>
+        <span class="pill" id="cabPill">нет подписки</span>
+      </div>
+
+      <div class="cab-grid">
+        <div class="cab-box">
+          <div class="cab-box-head">
+            <span class="label">Подписка</span>
+            <b id="cabPlanState">Не активна</b>
+          </div>
+          <p class="cab-plan-line" id="cabPlanLine">799 ₽ в месяц, активация сразу после оплаты.</p>
+          <button class="btn btn-primary btn-sm" type="button" id="cabPay">Оплатить 799 ₽</button>
+        </div>
+
+        <div class="cab-box">
+          <div class="cab-box-head">
+            <span class="label">Устройства</span>
+            <b id="cabDevCount">0 / 2</b>
+          </div>
+          <div class="dev-line">
+            <span class="dev-dot"></span>
+            <div><b>Рабочий ПК</b><em>Windows 11 · клиент с модами</em></div>
+            <span>не подключён</span>
+          </div>
+          <div class="dev-line">
+            <span class="dev-dot"></span>
+            <div><b>Ноутбук</b><em>Windows 11 · чистая система</em></div>
+            <span>не подключён</span>
+          </div>
+          <p class="cab-hint">Устройства появятся здесь после первого запуска файла синхронизации.</p>
+        </div>
+
+        <div class="cab-box cab-key">
+          <div class="cab-box-head">
+            <span class="label">Ключ доступа</span>
+            <button class="copy-btn" type="button" id="cabCopy">скопировать</button>
+          </div>
+          <code id="cabKey">MIMIC-0000-0000-0000</code>
+        </div>
+      </div>
+
+      <div class="cab-foot">
+        <span id="cabFoot">Демо-режим: данные живут до перезагрузки</span>
+        <button class="cab-logout" type="button" id="cabLogout">Выйти из аккаунта</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="js/main.js?v=8"></script>
+<script src="js/vendor/qrcode.js?v=8"></script>
+<script src="js/api.js?v=8"></script>
+<script src="js/account.js?v=8"></script>
+<script data-pplx-inline-edit>
+(function () {
+  if (window === window.top) return;
+
+  const allowedParentOrigins = ["https://www.perplexity.ai","https://perplexity.ai","https://testing.perplexity.ai","https://staging.perplexity.ai","https://*.preview.i.perplexity.ai","http://perplexity.localhost","http://localhost:1420","http://127.0.0.1:1420","http://localhost:3000","http://127.0.0.1:3000","http://localhost:5173","http://127.0.0.1:5173"];
+  const MAX_FONT_BYTES = 500 * 1024;
+  const MAX_TOTAL_FONT_BYTES = 2 * 1024 * 1024;
+  const DEFAULT_LINE_HEIGHT = 16;
+  let scrollForwarding = false;
+  let scrollRaf = 0;
+  let trustedTopOrigin = null;
+
+  // Allow entries like "https://*.preview.i.perplexity.ai" — the wildcard
+  // matches a single DNS label (no dots), so "https://*.foo" cannot stretch
+  // across multiple labels.
+  function matchesAllowedOrigin(origin) {
+    if (!origin) return false;
+    for (const entry of allowedParentOrigins) {
+      if (!entry.includes("*")) {
+        if (entry === origin) return true;
+        continue;
+      }
+      const pattern = new RegExp(
+        "^" +
+          entry.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^.]+") +
+          "$",
+      );
+      if (pattern.test(origin)) return true;
+    }
+    return false;
+  }
+
+  // Trust decision: when the sender is same-origin-visible (event.origin is a
+  // real origin like https://www.perplexity.ai) we trust event.origin directly.
+  // When event.origin is "null" (opaque broker srcdoc), we fall back to the
+  // broker's stamped `parentOrigin` to identify the top window. The fallback
+  // is claim-only — we rely on the browser's native `targetOrigin` enforcement
+  // on the response path (see postToTrustedTop) to ensure replies can't be
+  // delivered to anyone but the actual top window of that claimed origin.
+  function getTrustedParentOrigin(event) {
+    const forwardedParentOrigin =
+      typeof event.data.parentOrigin === "string" ? event.data.parentOrigin : null;
+    const parentOrigin = event.origin === "null" ? forwardedParentOrigin : event.origin;
+    return matchesAllowedOrigin(parentOrigin) ? parentOrigin : null;
+  }
+
+  // All responses go to window.top with targetOrigin = the allowlisted origin.
+  // An attacker that iframes us inside their own null-origin broker can claim
+  // any parentOrigin they like, but the browser will drop the reply whenever
+  // the real top's origin doesn't match — so the screenshot never leaves.
+  function postToTrustedTop(message) {
+    if (!trustedTopOrigin) return;
+    try {
+      window.top.postMessage(message, trustedTopOrigin);
+    } catch (_error) {}
+  }
+
+  const PICK_CAPABILITIES = ["pick"];
+  const PICK_CHAIN_LENGTH = 4;
+  const PICK_MAX_TEXT_CHARS = 120;
+  const PICK_MAX_HTML_CHARS = 300;
+
+  function truncate(value, maxChars) {
+    return value.length > maxChars ? value.slice(0, maxChars - 1) + "…" : value;
+  }
+
+  function isPickableElement(element) {
+    return (
+      element instanceof Element &&
+      element !== document.documentElement &&
+      element !== document.body
+    );
+  }
+
+  function resolvePickTarget(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const element = document.elementFromPoint(x, y);
+    return isPickableElement(element) ? element.closest("svg") || element : null;
+  }
+
+  function pickLabel(element) {
+    if (element.id) return element.localName + "#" + element.id;
+    return [element.localName].concat(Array.from(element.classList).slice(0, 2)).join(".");
+  }
+
+  // Only attributes that help find the element in source. data-* values and URL
+  // query strings or fragments can carry tokens.
+  const PICK_ATTRIBUTES = new Set([
+    "id",
+    "class",
+    "name",
+    "type",
+    "role",
+    "alt",
+    "aria-label",
+    "href",
+    "src",
+  ]);
+
+  function pickAttributeValue(attribute) {
+    return attribute.name === "href" || attribute.name === "src"
+      ? attribute.value.split(/[?#]/)[0]
+      : attribute.value;
+  }
+
+  function describePickElement(element) {
+    const chain = [];
+    for (
+      let current = element;
+      isPickableElement(current) && chain.length < PICK_CHAIN_LENGTH;
+      current = current.parentElement
+    ) {
+      chain.unshift(current);
+    }
+    const attributes = Array.from(element.attributes)
+      .filter((attribute) => PICK_ATTRIBUTES.has(attribute.name))
+      .map((attribute) => ` ${attribute.name}="${pickAttributeValue(attribute).replace(/"/g, "&quot;")}"`)
+      .join("");
+    const text = (element.innerText || element.textContent || "").replace(/\s+/g, " ").trim();
+    return {
+      chain: chain.map(pickLabel),
+      html: truncate(`<${element.localName}${attributes}>`, PICK_MAX_HTML_CHARS),
+      text: text ? truncate(text, PICK_MAX_TEXT_CHARS) : undefined,
+    };
+  }
+
+  // Hover asks once per frame, and innerText on a large section forces layout,
+  // so only the rect is re-read while the pointer stays on the same element.
+  // Clicks ask for fresh details since the page may have changed the element.
+  let lastPick = null;
+
+  function describePickTarget(element, fresh) {
+    if (fresh || lastPick?.element !== element) {
+      lastPick = { element, details: describePickElement(element) };
+    }
+    const rect = element.getBoundingClientRect();
+    return {
+      rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+      ...lastPick.details,
+    };
+  }
+
+  function inlineAll(original, clone) {
+    if (original.nodeType !== 1 || clone.nodeType !== 1) return;
+
+    try {
+      const computedStyle = getComputedStyle(original);
+      // cssText on a computed style is the serialized declaration in modern
+      // Chromium/Safari — a single read beats enumerating ~400 longhand
+      // properties. Firefox returns "" here, so we fall back on empty.
+      const serialized = computedStyle.cssText;
+      if (serialized) {
+        clone.style.cssText = serialized;
+      } else {
+        const parts = new Array(computedStyle.length);
+        for (let index = 0; index < computedStyle.length; index += 1) {
+          const property = computedStyle[index];
+          parts[index] = `${property}:${computedStyle.getPropertyValue(property)};`;
+        }
+        clone.style.cssText = parts.join("");
+      }
+    } catch (_error) {}
+
+    const originalChildren = original.children;
+    const clonedChildren = clone.children;
+    for (
+      let index = 0;
+      index < originalChildren.length && index < clonedChildren.length;
+      index += 1
+    ) {
+      inlineAll(originalChildren[index], clonedChildren[index]);
+    }
+  }
+
+  function extractFontUrl(srcValue) {
+    const matches = [
+      ...srcValue.matchAll(
+        /url\(["']?([^"')]+)["']?\)(?:\s*format\(["']?([^"')]+)["']?\))?/gi,
+      ),
+    ];
+    if (matches.length === 0) return null;
+    const woff2 = matches.find((m) => m[2] && m[2].toLowerCase().includes("woff2"));
+    if (woff2) return woff2[1];
+    const woff = matches.find((m) => m[2] && m[2].toLowerCase().includes("woff"));
+    if (woff) return woff[1];
+    return matches[0][1];
+  }
+
+  // Cache resolved font URL -> data URI across captures. Fonts on a page
+  // essentially never change, and a batch run emits multiple captures back to
+  // back — without this we'd refetch + re-base64 every time.
+  const fontDataUriCache = new Map();
+  const SRC_DECLARATION_RE = /src\s*:\s*[^;}]+/i;
+
+  async function fetchAsDataUri(url) {
+    if (fontDataUriCache.has(url)) return fontDataUriCache.get(url);
+    let dataUri = null;
+    try {
+      const response = await fetch(url, { mode: "cors", credentials: "omit" });
+      if (response.ok) {
+        const blob = await response.blob();
+        if (blob.size <= MAX_FONT_BYTES) {
+          dataUri = await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () =>
+              resolve(typeof reader.result === "string" ? reader.result : null);
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(blob);
+          });
+        }
+      }
+    } catch (_error) {
+      dataUri = null;
+    }
+    fontDataUriCache.set(url, dataUri);
+    return dataUri;
+  }
+
+  function collectFontFaceRuleTexts() {
+    const rules = [];
+    for (const sheet of document.styleSheets) {
+      let cssRules;
+      try {
+        cssRules = sheet.cssRules;
+      } catch (_error) {
+        continue;
+      }
+      if (!cssRules) continue;
+      for (const rule of cssRules) {
+        const cssText = rule.cssText || "";
+        if (cssText.startsWith("@font-face")) rules.push(cssText);
+      }
+    }
+    return rules;
+  }
+
+  async function buildInlinedFontCss() {
+    const ruleTexts = collectFontFaceRuleTexts();
+    if (ruleTexts.length === 0) return null;
+
+    const resolved = ruleTexts.map((cssText) => {
+      if (!SRC_DECLARATION_RE.test(cssText)) return null;
+      const srcMatch = cssText.match(/src\s*:\s*([^;}]+)[;}]/i);
+      if (!srcMatch) return null;
+      const url = extractFontUrl(srcMatch[1]);
+      if (!url) return null;
+      try {
+        return { cssText, url: new URL(url, document.baseURI).href };
+      } catch (_error) {
+        return null;
+      }
+    });
+
+    const dataUris = await Promise.all(
+      resolved.map((entry) => (entry ? fetchAsDataUri(entry.url) : Promise.resolve(null))),
+    );
+
+    const inlined = [];
+    let totalBytes = 0;
+    for (let index = 0; index < resolved.length; index += 1) {
+      const entry = resolved[index];
+      const dataUri = dataUris[index];
+      if (!entry || !dataUri) continue;
+      const approxBytes = dataUri.length * 0.75;
+      if (totalBytes + approxBytes > MAX_TOTAL_FONT_BYTES) break;
+      totalBytes += approxBytes;
+      inlined.push(entry.cssText.replace(SRC_DECLARATION_RE, `src: url("${dataUri}")`));
+    }
+    return inlined.length > 0 ? inlined.join("\n") : null;
+  }
+
+  function stripExternal(clone) {
+    const images = clone.querySelectorAll("img");
+    for (let index = 0; index < images.length; index += 1) {
+      const src = images[index].getAttribute("src");
+      if (src && !src.startsWith("data:")) images[index].removeAttribute("src");
+    }
+
+    const elements = clone.querySelectorAll("*");
+    for (let index = 0; index < elements.length; index += 1) {
+      const style = elements[index].style.cssText;
+      if (style && style.includes("url(")) {
+        elements[index].style.cssText = style.replace(
+          /url\(["']?(?!data:)[^)"']*["']?\)/gi,
+          "none",
+        );
+      }
+    }
+  }
+
+  function emitScroll() {
+    scrollRaf = 0;
+    if (!scrollForwarding) return;
+    postToTrustedTop({
+      type: "INLINE_EDIT_SCROLL",
+      scrollX: window.scrollX,
+      scrollY: window.scrollY,
+      capabilities: PICK_CAPABILITIES,
+    });
+  }
+
+  window.addEventListener(
+    "scroll",
+    function () {
+      if (!scrollForwarding || scrollRaf) return;
+      scrollRaf = requestAnimationFrame(emitScroll);
+    },
+    { passive: true, capture: true },
+  );
+
+  async function handleCaptureRequest(event) {
+    const requestId = event.data.requestId;
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+
+    function postResult(dataUrl) {
+      postToTrustedTop({
+        type: "INLINE_EDIT_SCREENSHOT_RESULT",
+        requestId,
+        dataUrl,
+        scrollX,
+        scrollY,
+      });
+    }
+
+    try {
+      // Wait for any pending web fonts to resolve so both inline metrics and
+      // the @font-face inlining below see the same loaded faces.
+      if (document.fonts && document.fonts.ready) {
+        try {
+          await document.fonts.ready;
+        } catch (_error) {}
+      }
+
+      const clone = document.documentElement.cloneNode(true);
+      inlineAll(document.documentElement, clone);
+
+      const removedNodes = clone.querySelectorAll("script,link[rel=\"stylesheet\"],style");
+      for (let index = 0; index < removedNodes.length; index += 1) {
+        removedNodes[index].remove();
+      }
+
+      stripExternal(clone);
+
+      // Re-embed web fonts as data-URI @font-face rules so the SVG rasterizer
+      // can resolve them — external font URLs aren't fetched during
+      // foreignObject rendering, which would otherwise force a fallback face
+      // and change text metrics.
+      const inlinedFontCss = await buildInlinedFontCss();
+      if (inlinedFontCss) {
+        const styleEl = document.createElement("style");
+        styleEl.textContent = inlinedFontCss;
+        const head = clone.querySelector("head");
+        if (head) head.appendChild(styleEl);
+        else clone.insertBefore(styleEl, clone.firstChild);
+      }
+
+      const html = new XMLSerializer().serializeToString(clone);
+      const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
+        '<foreignObject width="100%" height="100%">' +
+        `<div xmlns="http://www.w3.org/1999/xhtml" style="width:${width}px;height:${height}px;overflow:hidden">` +
+        `<div style="position:relative;left:-${scrollX}px;top:-${scrollY}px">` +
+        html +
+        "</div></div></foreignObject></svg>";
+      const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+      const image = new Image();
+      image.onload = function () {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext("2d").drawImage(image, 0, 0);
+        postResult(canvas.toDataURL("image/png"));
+      };
+      image.onerror = function () {
+        postResult(null);
+      };
+      image.src = svgUrl;
+    } catch (_error) {
+      postResult(null);
+    }
+  }
+
+  window.addEventListener("message", function (event) {
+    if (!event.data) return;
+    // Only accept messages from the direct parent frame. Blocks sibling /
+    // unrelated-window postMessage senders that could otherwise reach us.
+    if (event.source !== window.parent) return;
+
+    const trustedParentOrigin = getTrustedParentOrigin(event);
+    if (!trustedParentOrigin) return;
+    trustedTopOrigin = trustedParentOrigin;
+
+    if (event.data.type === "INLINE_EDIT_PICK") {
+      const element = resolvePickTarget(event.data.x, event.data.y);
+      postToTrustedTop({
+        type: "INLINE_EDIT_PICK_RESULT",
+        seq: event.data.seq,
+        target: element ? describePickTarget(element, event.data.fresh === true) : null,
+      });
+      return;
+    }
+
+    if (event.data.type === "INLINE_EDIT_SCROLL_START") {
+      scrollForwarding = true;
+      emitScroll();
+      return;
+    }
+
+    if (event.data.type === "INLINE_EDIT_SCROLL_STOP") {
+      scrollForwarding = false;
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
+      scrollRaf = 0;
+      return;
+    }
+
+    if (event.data.type === "INLINE_EDIT_SCROLL_BY") {
+      const { deltaX, deltaY, deltaMode } = event.data;
+      if (!scrollForwarding || !Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return;
+      if (deltaMode !== 0 && deltaMode !== 1 && deltaMode !== 2) return;
+      const lineHeight =
+        parseFloat(getComputedStyle(document.documentElement).lineHeight) || DEFAULT_LINE_HEIGHT;
+      const scaleX = deltaMode === 1 ? lineHeight : deltaMode === 2 ? window.innerWidth : 1;
+      const scaleY = deltaMode === 1 ? lineHeight : deltaMode === 2 ? window.innerHeight : 1;
+      // The selection overlay receives the wheel event instead of this iframe.
+      // Instant scrolling preserves trackpad deltas even on smooth-scroll sites.
+      window.scrollBy({ left: deltaX * scaleX, top: deltaY * scaleY, behavior: "instant" });
+      emitScroll();
+      return;
+    }
+
+    if (event.data.type !== "INLINE_EDIT_CAPTURE_REQUEST") return;
+
+    handleCaptureRequest(event);
+  });
+})();
+
+
+</script></body>
+</html>

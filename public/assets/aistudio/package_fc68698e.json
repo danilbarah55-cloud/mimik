@@ -1,0 +1,12 @@
+{
+  "name": "mimic-site",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MIMIC — сайт и бэкенд подписки",
+  "scripts": {
+    "start": "node server/server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

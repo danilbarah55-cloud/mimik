@@ -13,6 +13,37 @@ import type { Request, Response } from 'express';
 import { FIXED_PYTHON_SCRIPT } from './src/shared/pythonScript.ts';
 import { STANDALONE_NODE_SCRIPT } from './src/shared/nodeScript.ts';
 import { getMcProtocolNumber, MC_VERSIONS } from './src/shared/mcVersions.ts';
+import {
+  OAUTH_COOKIE,
+  SESSION_COOKIE,
+  TRIAL_DAYS,
+  activateTrialForUser,
+  buildGoogleAuthUrl,
+  checkPassword,
+  clearCookie,
+  createAccount,
+  createSessionToken,
+  createYookassaPayment,
+  fetchGoogleProfile,
+  findUser,
+  getPayment,
+  googleConfigured,
+  hasActiveAccess,
+  hashPassword,
+  lastPayment,
+  makeSalt,
+  parseCookies,
+  paymentsMode,
+  publicUser,
+  refreshYookassaPayment,
+  serializeCookie,
+  sessionCookie,
+  slugLogin,
+  updateUser,
+  userFromRequest,
+  verifyLicenseAndHwid,
+  yookassaConfigured,
+} from './src/server/mimicService.ts';
 import type {
   ClientId,
   DiagnosticResult,
@@ -29,7 +60,7 @@ import type {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 function nowTimestamp(): string {
   const d = new Date();
@@ -982,6 +1013,7 @@ class Socks5Node {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '64kb' }));
 
   // Internal ephemeral loopback echo server strictly for local SOCKS5 relay verification
@@ -2160,13 +2192,363 @@ async function startServer() {
 
   app.get('/api/node-script/download', (_req: Request, res: Response) => {
     res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="duallink-node.mjs"');
+    res.setHeader('Content-Disposition', 'attachment; filename="mimic-node.mjs"');
     res.send(STANDALONE_NODE_SCRIPT);
+  });
+
+  // MIMIC Accounts, 3-Day Free Trial, Google OAuth & YooKassa Billing
+  const authBuckets = new Map<string, { count: number; reset: number }>();
+
+  const getBaseUrl = (req: Request): string => {
+    if (process.env.BASE_URL) return process.env.BASE_URL.replace(/\/$/, '');
+    if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, '');
+    const protoHeader = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    const host = req.headers.host || `127.0.0.1:${PORT}`;
+    return `${protoHeader}://${host}`;
+  };
+
+  const getClientIp = (req: Request): string => {
+    const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    return fwd || req.socket?.remoteAddress || 'unknown';
+  };
+
+  const checkRateLimit = (key: string, limit: number, windowMs: number) => {
+    const now = Date.now();
+    let bucket = authBuckets.get(key);
+    if (!bucket || now > bucket.reset) {
+      bucket = { count: 0, reset: now + windowMs };
+      authBuckets.set(key, bucket);
+    }
+    bucket.count += 1;
+    if (authBuckets.size > 4000) {
+      for (const [k, v] of authBuckets.entries()) {
+        if (v.reset < now) authBuckets.delete(k);
+      }
+    }
+    return {
+      ok: bucket.count <= limit,
+      retry: Math.max(1, Math.ceil((bucket.reset - now) / 1000)),
+    };
+  };
+
+  const isSameOrigin = (req: Request): boolean => {
+    const origin = req.headers.origin;
+    if (!origin) return true;
+    try {
+      return new URL(origin).host === req.headers.host;
+    } catch {
+      return false;
+    }
+  };
+
+  const LOGIN_RE = /^[a-zA-Z0-9_.-]{3,24}$/;
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      google: googleConfigured(),
+      yookassa: yookassaConfigured(),
+      payments: paymentsMode(),
+      trialDays: TRIAL_DAYS,
+    });
+  });
+
+  app.post('/api/auth/register', (req: Request, res: Response) => {
+    if (!isSameOrigin(req)) {
+      res.status(403).json({ error: 'origin' });
+      return;
+    }
+    const rl = checkRateLimit(`reg:${getClientIp(req)}`, 8, 60 * 60 * 1000);
+    if (!rl.ok) {
+      res.setHeader('Retry-After', String(rl.retry));
+      res.status(429).json({ error: 'rate', message: 'Слишком много попыток. Попробуйте чуть позже.' });
+      return;
+    }
+
+    const login = String(req.body?.login ?? '').trim();
+    const password = String(req.body?.password ?? '');
+    if (!LOGIN_RE.test(login)) {
+      res.status(400).json({
+        error: 'login',
+        message: 'Логин: 3–24 символа, латиница, цифры, точка, дефис или _',
+      });
+      return;
+    }
+    if (password.length < 8) {
+      res.status(400).json({ error: 'password', message: 'Пароль должен быть не короче 8 символов' });
+      return;
+    }
+    if (findUser((u) => u.loginLower === login.toLowerCase())) {
+      res.status(409).json({ error: 'login_taken', message: 'Такой логин уже занят' });
+      return;
+    }
+
+    const salt = makeSalt();
+    const user = createAccount({
+      login,
+      passHash: hashPassword(password, salt),
+      passSalt: salt,
+      via: 'password',
+    });
+    const token = createSessionToken(user.id);
+    res.setHeader('Set-Cookie', sessionCookie(token, getBaseUrl(req)));
+    res.json({ user: publicUser(user) });
+  });
+
+  app.post('/api/auth/login', (req: Request, res: Response) => {
+    if (!isSameOrigin(req)) {
+      res.status(403).json({ error: 'origin' });
+      return;
+    }
+    const ip = getClientIp(req);
+    const ipLimit = checkRateLimit(`login-ip:${ip}`, 25, 10 * 60 * 1000);
+    if (!ipLimit.ok) {
+      res.setHeader('Retry-After', String(ipLimit.retry));
+      res.status(429).json({ error: 'rate', message: 'Слишком много попыток входа. Попробуйте позже.' });
+      return;
+    }
+
+    const login = String(req.body?.login ?? '').trim().toLowerCase();
+    const password = String(req.body?.password ?? '');
+    const attempt = checkRateLimit(`login:${ip}:${login}`, 10, 15 * 60 * 1000);
+    if (!attempt.ok) {
+      res.setHeader('Retry-After', String(attempt.retry));
+      res.status(429).json({ error: 'rate', message: 'Слишком много попыток входа. Попробуйте позже.' });
+      return;
+    }
+
+    const user = findUser((u) => u.loginLower === login);
+    if (!user || !checkPassword(password, user)) {
+      res.status(401).json({ error: 'bad_login', message: 'Неверный логин или пароль' });
+      return;
+    }
+    const token = createSessionToken(user.id);
+    res.setHeader('Set-Cookie', sessionCookie(token, getBaseUrl(req)));
+    res.json({ user: publicUser(user) });
+  });
+
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    if (!isSameOrigin(req)) {
+      res.status(403).json({ error: 'origin' });
+      return;
+    }
+    res.setHeader('Set-Cookie', clearCookie(SESSION_COOKIE));
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const user = userFromRequest(req);
+    res.json({ user: publicUser(user) });
+  });
+
+  app.get('/api/auth/google', (req: Request, res: Response) => {
+    if (!googleConfigured()) {
+      res.redirect('/?auth=unconfigured');
+      return;
+    }
+    const state = crypto.randomBytes(16).toString('hex');
+    const base = getBaseUrl(req);
+    res.setHeader(
+      'Set-Cookie',
+      serializeCookie(OAUTH_COOKIE, state, { maxAge: 600, secure: /^https:/i.test(base) })
+    );
+    res.redirect(buildGoogleAuthUrl(base, state));
+  });
+
+  app.get('/api/auth/google/callback', async (req: Request, res: Response) => {
+    const cookies = parseCookies(req.headers.cookie);
+    if (req.query.error) {
+      res.redirect('/?auth=denied');
+      return;
+    }
+    if (!googleConfigured()) {
+      res.redirect('/?auth=unconfigured');
+      return;
+    }
+    if (!req.query.state || String(req.query.state) !== cookies[OAUTH_COOKIE]) {
+      res.redirect('/?auth=state');
+      return;
+    }
+    if (!req.query.code) {
+      res.redirect('/?auth=error');
+      return;
+    }
+
+    try {
+      const base = getBaseUrl(req);
+      const profile = await fetchGoogleProfile(String(req.query.code), base);
+      let user = findUser((u) => u.googleId === profile.sub);
+      if (!user && profile.email) {
+        user = findUser((u) => Boolean(u.email && u.email.toLowerCase() === profile.email!.toLowerCase()));
+        if (user) {
+          user = updateUser(user.id, {
+            googleId: profile.sub || null,
+            avatar: profile.picture || user.avatar,
+          });
+        }
+      }
+      if (!user) {
+        const baseLogin = (profile.email || 'player').split('@')[0];
+        user = createAccount({
+          login: slugLogin(baseLogin),
+          name: profile.name || baseLogin,
+          email: profile.email || null,
+          avatar: profile.picture || null,
+          googleId: profile.sub || null,
+          via: 'google',
+        });
+      }
+      const token = createSessionToken(user.id);
+      res.setHeader('Set-Cookie', [sessionCookie(token, base), clearCookie(OAUTH_COOKIE)]);
+      res.redirect('/?auth=ok');
+    } catch {
+      res.redirect('/?auth=error');
+    }
+  });
+
+  app.post('/api/trial/activate', (req: Request, res: Response) => {
+    if (!isSameOrigin(req)) {
+      res.status(403).json({ error: 'origin' });
+      return;
+    }
+    const user = userFromRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'auth', message: 'Войдите в аккаунт для активации пробного периода' });
+      return;
+    }
+    if (hasActiveAccess(user)) {
+      res.status(409).json({ error: 'already_active', message: 'На аккаунте уже есть активный доступ' });
+      return;
+    }
+    if (user.trialUsed) {
+      res.status(409).json({ error: 'trial_used', message: 'Пробный период уже использован на этом аккаунте' });
+      return;
+    }
+    const rl = checkRateLimit(`trial:${getClientIp(req)}`, 5, 24 * 60 * 60 * 1000);
+    if (!rl.ok) {
+      res.setHeader('Retry-After', String(rl.retry));
+      res.status(429).json({ error: 'rate', message: 'Лимит активаций пробного периода с этого IP исчерпан' });
+      return;
+    }
+    const result = activateTrialForUser(user.id);
+    if (!result.ok) {
+      res.status(result.code).json({ error: result.error, message: result.message });
+      return;
+    }
+    pushLog('system', 'success', `[Пробный период] Активирован на ${TRIAL_DAYS} дн. для @${result.user.login}`);
+    res.json({ user: publicUser(result.user) });
+  });
+
+  app.post('/api/payments', async (req: Request, res: Response) => {
+    if (!isSameOrigin(req)) {
+      res.status(403).json({ error: 'origin' });
+      return;
+    }
+    const user = userFromRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'auth', message: 'Нужно войти в аккаунт' });
+      return;
+    }
+    const rl = checkRateLimit(`pay:${user.id}`, 6, 10 * 60 * 1000);
+    if (!rl.ok) {
+      res.setHeader('Retry-After', String(rl.retry));
+      res.status(429).json({ error: 'rate', message: 'Слишком много попыток оплаты. Подождите пару минут.' });
+      return;
+    }
+    const payMethod = req.body?.method === 'card' ? 'card' : 'sbp';
+    try {
+      const payment = await createYookassaPayment(user, payMethod, getBaseUrl(req));
+      res.json({
+        payment: {
+          id: payment.id,
+          status: payment.status,
+          method: payment.method,
+          confirmation: payment.confirmation,
+        },
+      });
+    } catch (err) {
+      const e = err as Error & { code?: string };
+      if (e.code === 'not_configured') {
+        res.status(503).json({
+          error: 'not_configured',
+          message: 'Оплата ещё не подключена: магазин ЮKassa не настроен',
+        });
+        return;
+      }
+      res.status(502).json({
+        error: 'provider',
+        message: 'Платёжный сервис не ответил. Попробуйте ещё раз.',
+      });
+    }
+  });
+
+  app.get('/api/payments/latest', async (req: Request, res: Response) => {
+    const user = userFromRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'auth', message: 'Нужно войти в аккаунт' });
+      return;
+    }
+    const last = lastPayment(user.id);
+    if (!last) {
+      res.json({ payment: null, user: publicUser(user) });
+      return;
+    }
+    const fresh = await refreshYookassaPayment(last);
+    const owner = findUser((u) => u.id === user.id);
+    res.json({
+      payment: {
+        id: fresh.id,
+        status: fresh.status,
+        method: fresh.method,
+        confirmation: fresh.confirmation,
+      },
+      user: publicUser(owner),
+    });
+  });
+
+  app.get('/api/payments/:id', async (req: Request, res: Response) => {
+    const user = userFromRequest(req);
+    if (!user) {
+      res.status(401).json({ error: 'auth', message: 'Нужно войти в аккаунт' });
+      return;
+    }
+    const paymentId = String(req.params.id || '');
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(paymentId)) {
+      res.status(400).json({ error: 'bad_id' });
+      return;
+    }
+    const payment = getPayment(paymentId);
+    if (!payment || payment.userId !== user.id) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    const fresh = await refreshYookassaPayment(payment);
+    const owner = findUser((u) => u.id === user.id);
+    res.json({
+      payment: {
+        id: fresh.id,
+        status: fresh.status,
+        method: fresh.method,
+      },
+      user: publicUser(owner),
+    });
+  });
+
+  app.post('/api/payments/webhook', async (req: Request, res: Response) => {
+    const id = req.body?.object?.id;
+    if (typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+      const payment = getPayment(id);
+      if (payment) await refreshYookassaPayment(payment);
+    }
+    res.json({ ok: true });
   });
 
   // 1-PC Windows .exe build registry and template cache
   const execFileAsync = promisify(execFile);
   const exeActivations = new Map<string, { hwid: string; hostname: string; activatedAt: number }>();
+  const prebuiltCacheDir = path.resolve(__dirname, '.mimic-cache');
   const winCacheDir = path.join(os.tmpdir(), 'duallink-win-cache');
   let winTemplateBuildPromise: Promise<{ hash: string; buffer: Buffer }> | null = null;
   let winTemplateCached: { hash: string; buffer: Buffer } | null = null;
@@ -2195,21 +2577,25 @@ async function startServer() {
     }
 
     winTemplateBuildPromise = (async () => {
-      await fs.mkdir(winCacheDir, { recursive: true });
-      const cachedExePath = path.join(winCacheDir, `DualLink-template-${sourceHash}.exe`);
-      try {
-        const existing = await fs.readFile(cachedExePath);
-        if (existing.length > 10_000_000) {
-          winTemplateCached = { hash: sourceHash, buffer: existing };
-          return winTemplateCached;
+      const fileName = `MIMIC-template-${sourceHash}.exe`;
+      for (const candidateDir of [prebuiltCacheDir, winCacheDir]) {
+        try {
+          const existing = await fs.readFile(path.join(candidateDir, fileName));
+          if (existing.length > 10_000_000) {
+            winTemplateCached = { hash: sourceHash, buffer: existing };
+            return winTemplateCached;
+          }
+        } catch {
+          // Not built in this directory yet
         }
-      } catch {
-        // Not built yet
       }
 
-      const tmpOutPath = path.join(winCacheDir, `DualLink-tmp-${sourceHash}-${process.pid}.exe`);
+      await fs.mkdir(winCacheDir, { recursive: true });
+      const cachedExePath = path.join(winCacheDir, fileName);
+      const tmpOutPath = path.join(winCacheDir, `MIMIC-tmp-${sourceHash}-${process.pid}.exe`);
+      const bunBin = process.env.BUN_BIN || 'bun';
       await execFileAsync(
-        'bun',
+        bunBin,
         ['build', '--compile', '--target=bun-windows-x64', runnerPath, '--outfile', tmpOutPath],
         { timeout: 120000, maxBuffer: 8 * 1024 * 1024 }
       );
@@ -2245,7 +2631,7 @@ async function startServer() {
       }
       const slotLen = endIdx - payloadStart;
       if (b64.length > slotLen) {
-        throw new Error('Конфигурация превышает размер встроенного слота DualLink.exe');
+        throw new Error('Конфигурация превышает размер встроенного слота MIMIC.exe');
       }
       const padded = b64.padEnd(slotLen, '_');
       out.write(padded, payloadStart, slotLen, 'utf-8');
@@ -2254,22 +2640,41 @@ async function startServer() {
     }
 
     if (patchedCount === 0) {
-      throw new Error('В шаблоне DualLink.exe не найден слот конфигурации');
+      throw new Error('В шаблоне MIMIC.exe не найден слот конфигурации');
     }
     return out;
   }
 
   app.post('/api/windows/activate', (req: Request, res: Response) => {
     const buildId = String(req.body?.buildId ?? '').trim();
+    const licenseKey = String(req.body?.licenseKey ?? '').trim().toUpperCase();
     const hwid = String(req.body?.hwid ?? '').trim().toUpperCase();
     const hostname = String(req.body?.hostname ?? 'Windows-PC').trim().slice(0, 64) || 'Windows-PC';
 
     if (!/^[a-zA-Z0-9_-]{8,64}$/.test(buildId)) {
-      res.status(400).json({ error: 'Некорректный идентификатор сборки DualLink.exe' });
+      res.status(400).json({ error: 'Некорректный идентификатор сборки MIMIC.exe' });
       return;
     }
     if (!/^DL-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/.test(hwid)) {
       res.status(400).json({ error: 'Некорректный HWID устройства' });
+      return;
+    }
+
+    if (licenseKey && licenseKey !== 'MIMIC-FREE' && licenseKey !== 'DEMO-LOCAL') {
+      const licCheck = verifyLicenseAndHwid({ licenseKey, hwid, hostname });
+      if (!licCheck.ok) {
+        pushLog('system', 'warn', `[MIMIC EXE] Отказано в активации (${hostname}, ${hwid}): ${licCheck.error}`);
+        res.status(licCheck.code).json({ error: licCheck.error });
+        return;
+      }
+      pushLog('system', 'success', `[MIMIC EXE] Лицензия ${licenseKey} подтверждена для ${hostname} (${hwid})`);
+      res.json({
+        ok: true,
+        hwid,
+        licenseKey: licCheck.user.key,
+        planUntil: licCheck.user.plan.until,
+        planIsTrial: licCheck.user.plan.isTrial,
+      });
       return;
     }
 
@@ -2281,7 +2686,7 @@ async function startServer() {
       if (!sameHwid) {
         pushLog('system', 'warn', `[Windows EXE] Заблокирован запуск копии сборки на втором ПК (${hostname}, ${hwid})`);
         res.status(403).json({
-          error: `Этот файл DualLink.exe уже активирован на другом ПК (${existing.hostname}, ${existing.hwid}).`,
+          error: `Этот файл MIMIC.exe уже активирован на другом ПК (${existing.hostname}, ${existing.hwid}).`,
         });
         return;
       }
@@ -2301,6 +2706,8 @@ async function startServer() {
 
   app.get('/api/windows-exe/download', async (req: Request, res: Response) => {
     try {
+      const user = userFromRequest(req);
+
       const target = String(req.query.target ?? 'mc.reallyworld.ru:25565').trim();
       const targetB = String(req.query.targetB ?? target).trim();
       parseMcTargetServer(target);
@@ -2322,7 +2729,7 @@ async function startServer() {
       const sharedSession = req.query.sharedSession !== '0' && req.query.sharedSession !== 'false';
       const singlePcOnly = req.query.singlePcOnly !== '0' && req.query.singlePcOnly !== 'false';
 
-      const lockedHwidRaw = String(req.query.lockedHwid ?? '').trim().toUpperCase();
+      const lockedHwidRaw = String(req.query.lockedHwid ?? user?.boundHwid ?? '').trim().toUpperCase();
       if (lockedHwidRaw && !/^DL-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/.test(lockedHwidRaw)) {
         res.status(400).json({ error: 'HWID должен быть в формате DL-XXXX-XXXX-XXXX' });
         return;
@@ -2335,7 +2742,7 @@ async function startServer() {
 
       const room = sanitizeRoom(req.query.room ?? 'default');
       const syncRaw = String(req.query.syncUrl ?? '').trim();
-      let syncUrl = '';
+      let syncUrl = getBaseUrl(req);
       if (syncRaw) {
         const parsedSync = new URL(syncRaw);
         if (parsedSync.protocol !== 'http:' && parsedSync.protocol !== 'https:') {
@@ -2349,6 +2756,9 @@ async function startServer() {
       const templateBuf = await getWindowsExeTemplate();
       const exeBuf = patchWindowsExeConfig(templateBuf, {
         buildId,
+        licenseKey: user?.key || 'MIMIC-FREE',
+        planIsTrial: Boolean(user?.plan?.isTrial),
+        planUntil: user?.plan?.until ?? null,
         portA,
         portB,
         controlPort: 25569,
@@ -2369,7 +2779,7 @@ async function startServer() {
       });
 
       res.setHeader('Content-Type', 'application/vnd.microsoft.portable-executable');
-      res.setHeader('Content-Disposition', 'attachment; filename="DualLink.exe"');
+      res.setHeader('Content-Disposition', 'attachment; filename="MIMIC.exe"');
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-DualLink-Build-Id', buildId);
       res.send(exeBuf);

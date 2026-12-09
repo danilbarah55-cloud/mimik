@@ -1,515 +1,904 @@
-import { ArrowLeftRight, Check, Copy, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { RoutingConsole } from './components/RoutingConsole';
-import { COPY, type Lang } from './i18n/copy';
-import type { ClientId, DualLinkState, ProfileConfig } from './shared/types';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { MC_VERSIONS } from './shared/mcVersions';
 
-const LOCAL_BRIDGE_API = 'http://127.0.0.1:25569';
+type TabKey = 'session' | 'handoff' | 'versions' | 'exe';
 
-function getInitialRoom(): string {
-  if (typeof window === 'undefined') return 'default';
-  const params = new URLSearchParams(window.location.search);
-  const raw = params.get('room') ?? 'default';
-  const clean = raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
-  return clean || 'default';
+interface TabEntry {
+  countLabel: string;
+  items: Array<{ name: string; desc: string; file: string }>;
 }
 
-const INITIAL_STATE: DualLinkState = {
-  room: 'default',
-  version: 0,
-  connectedPeers: 1,
-  activeClient: 'CLIENT A',
-  controlLock: true,
-  sharedSession: true,
-  nodesRunning: false,
-  localAgent: {
-    connected: false,
-    hostname: null,
-    lanIp: null,
-    lastSeen: null,
-    lastPlayer: null,
+const SERVER_PRESETS = [
+  { label: 'ReallyWorld', value: 'mc.reallyworld.ru:25565' },
+  { label: 'FunTime', value: 'play.funtime.su:25565' },
+  { label: 'VimeWorld', value: 'vimeworld.net:25565' },
+  { label: 'WinWorld', value: 'mc.winworld.su:25565' },
+];
+
+const MODE_TABS: Record<TabKey, TabEntry> = {
+  session: {
+    countLabel: '4 модуля',
+    items: [
+      {
+        name: 'Единое подключение к серверу (1 TCP сокет)',
+        desc: 'Client A держит реальную сессию с сервером. Когда входит Client B, мост передаёт ему слепок конфигурации и мира без создания второго сокета.',
+        file: 'SharedSession.ts',
+      },
+      {
+        name: 'Обход защиты ReallyWorld / FunTime / Velocity',
+        desc: 'Исключает дублирование KeepAlive, Pong, Chunk Batch Received и синтетических телепортов — античит и прокси видят одного игрока.',
+        file: 'RelayBypass.ts',
+      },
+      {
+        name: 'Синхронизация Configuration → Play без DecoderException',
+        desc: 'Корректно буферизирует переходы между серверами (Start Configuration) и не допускает смешивания пакетов до входа второго окна в мир.',
+        file: 'PacketBridge.ts',
+      },
+      {
+        name: 'Честная статистика и журнал моста',
+        desc: 'Встроенный GUI отображает только реальные активные подключения на 127.0.0.1:25565 и :25566, без фейковых статусов.',
+        file: 'LiveTelemetry.ts',
+      },
+    ],
   },
-  nodeA: {
-    id: 'A',
-    label: 'Профиль A',
-    mode: 'mc-bridge',
-    listenPort: 25565,
-    targetServer: 'mc.reallyworld.ru:25565',
-    mcVersion: 'auto',
-    nickname: '',
-    overrideNickname: false,
-    useProxy: false,
-    upstream: '127.0.0.1:9050',
-    modeLabel: 'MC -> mc.reallyworld.ru:25565 (DIRECT)',
-    status: 'stopped',
-    activeConnections: 0,
-    totalConnections: 0,
-    bytesIn: 0,
-    bytesOut: 0,
-    lastError: null,
-    startedAt: null,
+  handoff: {
+    countLabel: '3 модуля',
+    items: [
+      {
+        name: 'Мгновенное переключение по F8',
+        desc: 'Нажатие F8 (работает прямо в окне Minecraft на Windows) или кнопки в GUI передаёт роль управляющего от Client A к Client B и обратно.',
+        file: 'FocusControl.ts',
+      },
+      {
+        name: 'Control Lock пассивного окна',
+        desc: 'Второй клиент получает все движения и смену слота в реальном времени, а его клики и движение отфильтровываются мостом.',
+        file: 'ControlLock.ts',
+      },
+      {
+        name: 'Точная передача координат при смене роли',
+        desc: 'При переключении активному клиенту сразу отправляется актуальная позиция персонажа, чтобы не возникал сдвиг или откат.',
+        file: 'PositionSync.ts',
+      },
+    ],
   },
-  nodeB: {
-    id: 'B',
-    label: 'Профиль B',
-    mode: 'mc-bridge',
-    listenPort: 25566,
-    targetServer: 'mc.reallyworld.ru:25565',
-    mcVersion: 'auto',
-    nickname: '',
-    overrideNickname: false,
-    useProxy: false,
-    upstream: '127.0.0.1:9050',
-    modeLabel: 'MC -> mc.reallyworld.ru:25565 (DIRECT)',
-    status: 'stopped',
-    activeConnections: 0,
-    totalConnections: 0,
-    bytesIn: 0,
-    bytesOut: 0,
-    lastError: null,
-    startedAt: null,
+  versions: {
+    countLabel: '3 модуля',
+    items: [
+      {
+        name: 'Все версии Java Edition 1.8.9 – 1.21.11',
+        desc: 'Таблицы пакетов Play/Config выверены для всех протоколов от 1.8.9 до 1.21.11; доступно автоопределение из handshake.',
+        file: 'ProtoSpecs.ts',
+      },
+      {
+        name: 'Локальные порты 25565 и 25566',
+        desc: 'Оба клиента подключаются к 127.0.0.1 — весь трафик идёт локально на вашем компьютере с минимальной задержкой.',
+        file: 'LocalBridge.ts',
+      },
+      {
+        name: 'Пресеты и опциональная подмена ника',
+        desc: 'Быстрый выбор популярных серверов или любой свой адрес, а также возможность зафиксировать ник в параметрах сборки.',
+        file: 'ServerPresets.ts',
+      },
+    ],
   },
-  logs: [],
-  diagnostics: [],
+  exe: {
+    countLabel: '3 модуля',
+    items: [
+      {
+        name: 'Нативное окно управления в MIMIC.exe',
+        desc: 'Не нужно вводить команды в терминал на Windows — двойной клик по MIMIC.exe открывает оформленное окно управления.',
+        file: 'MIMIC.exe',
+      },
+      {
+        name: 'Привязка сборки к 1 компьютеру',
+        desc: 'Файл работает локально на 127.0.0.1 и закрепляется за одним ПК при первом запуске.',
+        file: 'SinglePcLock.ts',
+      },
+      {
+        name: 'Скрипт для macOS и Linux',
+        desc: 'Помимо Windows .exe можно скачать облегчённый bridge-скрипт mimic-node.mjs с тем же обходом двух окон.',
+        file: 'mimic-node.mjs',
+      },
+    ],
+  },
 };
 
-export default function App() {
-  const [lang, setLang] = useState<Lang>('ru');
-  const [room, setRoom] = useState<string>(getInitialRoom);
-  const [roomDraft, setRoomDraft] = useState<string>(getInitialRoom);
-  const [copiedRoomLink, setCopiedRoomLink] = useState(false);
-  const [state, setState] = useState<DualLinkState>(INITIAL_STATE);
-  const [localBridgeState, setLocalBridgeState] = useState<DualLinkState | null>(null);
-  const [controlLock, setControlLock] = useState<boolean>(true);
-  const [sharedSession, setSharedSession] = useState<boolean>(true);
-  const [configA, setConfigA] = useState<ProfileConfig>({
-    mode: 'mc-bridge',
-    listenPort: 25565,
-    targetServer: 'mc.reallyworld.ru:25565',
-    mcVersion: 'auto',
-    nickname: '',
-    overrideNickname: false,
-    useProxy: false,
-    upstream: '127.0.0.1:9050',
-  });
-  const [configB, setConfigB] = useState<ProfileConfig>({
-    mode: 'mc-bridge',
-    listenPort: 25566,
-    targetServer: 'mc.reallyworld.ru:25565',
-    mcVersion: 'auto',
-    nickname: '',
-    overrideNickname: false,
-    useProxy: false,
-    upstream: '127.0.0.1:9050',
-  });
-  const [busyFocus, setBusyFocus] = useState(false);
-  const [busySync, setBusySync] = useState(false);
-  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+const TAB_LABELS: Array<{ key: TabKey; label: string }> = [
+  { key: 'session', label: 'Обход и 1 сессия' },
+  { key: 'handoff', label: 'Передача по F8' },
+  { key: 'versions', label: 'Версии и порты' },
+  { key: 'exe', label: 'GUI в MIMIC.exe' },
+];
 
-  const lastVersionRef = useRef<number>(0);
-  const suppressAutoSyncRef = useRef<boolean>(false);
+export function App() {
+  const [activeClient, setActiveClient] = useState<'A' | 'B'>('A');
+  const [flashTarget, setFlashTarget] = useState<'A' | 'B' | null>(null);
+  const [activeTab, setActiveTab] = useState<TabKey>('session');
 
-  const copy = COPY[lang];
+  const [targetServer, setTargetServer] = useState('mc.reallyworld.ru:25565');
+  const [mcVersion, setMcVersion] = useState('auto');
+  const [nickname, setNickname] = useState('');
+  const [overrideNickname, setOverrideNickname] = useState(false);
+  const [sharedSession, setSharedSession] = useState(true);
+  const [controlLock, setControlLock] = useState(true);
+  const [downloadingExe, setDownloadingExe] = useState(false);
 
-  useEffect(() => {
-    document.documentElement.lang = lang;
-  }, [lang]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [navScrolled, setNavScrolled] = useState(false);
+  const [navHidden, setNavHidden] = useState(false);
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const [toastMsg, setToastMsg] = useState('');
+  const [toastVisible, setToastVisible] = useState(false);
 
-  // Connect to cloud room SSE
-  useEffect(() => {
-    let active = true;
-    lastVersionRef.current = 0;
+  const lastScrollYRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
 
-    const applySnapshot = (next: DualLinkState) => {
-      if (!active) return;
-      setState(next);
-      if (next.version > lastVersionRef.current) {
-        lastVersionRef.current = next.version;
-        suppressAutoSyncRef.current = true;
-        setControlLock(typeof next.controlLock === 'boolean' ? next.controlLock : true);
-        setSharedSession(typeof next.sharedSession === 'boolean' ? next.sharedSession : true);
-        setConfigA({
-          mode: next.nodeA.mode,
-          listenPort: next.nodeA.listenPort,
-          targetServer: next.nodeA.targetServer,
-          mcVersion: next.nodeA.mcVersion || 'auto',
-          nickname: next.nodeA.nickname ?? '',
-          overrideNickname: Boolean(next.nodeA.overrideNickname),
-          useProxy: next.nodeA.useProxy,
-          upstream: next.nodeA.upstream,
-        });
-        setConfigB({
-          mode: next.nodeB.mode,
-          listenPort: next.nodeB.listenPort,
-          targetServer: next.nodeB.targetServer,
-          mcVersion: next.nodeB.mcVersion || 'auto',
-          nickname: next.nodeB.nickname ?? '',
-          overrideNickname: Boolean(next.nodeB.overrideNickname),
-          useProxy: next.nodeB.useProxy,
-          upstream: next.nodeB.upstream,
-        });
-      }
-    };
-
-    const q = encodeURIComponent(room);
-    fetch(`/api/state?room=${q}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: DualLinkState | null) => {
-        if (data) applySnapshot(data);
-      })
-      .catch(() => {});
-
-    const es = new EventSource(`/api/events?room=${q}`);
-    es.onmessage = (event) => {
-      try {
-        const parsed = JSON.parse(event.data) as DualLinkState;
-        applySnapshot(parsed);
-      } catch {
-        // Ignore malformed SSE frame
-      }
-    };
-
-    return () => {
-      active = false;
-      es.close();
-    };
-  }, [room]);
-
-  // Connect directly to local Mac/PC bridge daemon (:25569) when running locally
-  useEffect(() => {
-    let active = true;
-    const pollLocal = async () => {
-      try {
-        const res = await fetch(`${LOCAL_BRIDGE_API}/api/state`);
-        if (res.ok && active) {
-          const data = (await res.json()) as DualLinkState;
-          setLocalBridgeState(data);
-        }
-      } catch {
-        if (active) setLocalBridgeState(null);
-      }
-    };
-
-    void pollLocal();
-    const timer = setInterval(() => void pollLocal(), 2000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    setToastVisible(true);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastVisible(false), 3200);
   }, []);
 
-  // Push config updates to both cloud room and local bridge
   useEffect(() => {
-    if (lastVersionRef.current === 0) return;
-    if (suppressAutoSyncRef.current) {
-      suppressAutoSyncRef.current = false;
-      return;
-    }
-
-    const timer = setTimeout(async () => {
-      setBusySync(true);
-      const payload = { room, nodeA: configA, nodeB: configB, controlLock, sharedSession };
-      try {
-        const [cloudRes, localRes] = await Promise.allSettled([
-          fetch(`/api/sync/config?room=${encodeURIComponent(room)}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          }),
-          fetch(`${LOCAL_BRIDGE_API}/api/sync/config`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          }),
-        ]);
-        if (cloudRes.status === 'fulfilled' && cloudRes.value.ok) {
-          const next = (await cloudRes.value.json()) as DualLinkState;
-          lastVersionRef.current = Math.max(lastVersionRef.current, next.version);
-          setState(next);
-        }
-        if (localRes.status === 'fulfilled' && localRes.value.ok) {
-          const nextLocal = (await localRes.value.json()) as DualLinkState;
-          setLocalBridgeState(nextLocal);
-        }
-      } catch {
-        // Silent retry on next edit
-      } finally {
-        setBusySync(false);
+    const onScroll = () => {
+      const y = window.scrollY;
+      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      setScrollProgress(Math.min(1, Math.max(0, y / max)));
+      setNavScrolled(y > 24);
+      if (y > 220 && y > lastScrollYRef.current + 12) {
+        setNavHidden(true);
+      } else if (y < lastScrollYRef.current - 12 || y < 120) {
+        setNavHidden(false);
       }
-    }, 280);
+      lastScrollYRef.current = y;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
-    return () => clearTimeout(timer);
-  }, [configA, configB, controlLock, sharedSession, room]);
-
-  const effectiveState: DualLinkState = localBridgeState
-    ? {
-        ...state,
-        activeClient: localBridgeState.activeClient,
-        controlLock: localBridgeState.controlLock,
-        sharedSession: localBridgeState.sharedSession,
-        nodesRunning: true,
-        localAgent: localBridgeState.localAgent,
-        nodeA: {
-          ...state.nodeA,
-          status: 'running',
-          activeConnections: localBridgeState.nodeA.activeConnections,
-          totalConnections: localBridgeState.nodeA.totalConnections,
-          bytesIn: localBridgeState.nodeA.bytesIn,
-          bytesOut: localBridgeState.nodeA.bytesOut,
-        },
-        nodeB: {
-          ...state.nodeB,
-          status: 'running',
-          activeConnections: localBridgeState.nodeB.activeConnections,
-          totalConnections: localBridgeState.nodeB.totalConnections,
-          bytesIn: localBridgeState.nodeB.bytesIn,
-          bytesOut: localBridgeState.nodeB.bytesOut,
-        },
-        logs: [...state.logs.slice(-60), ...localBridgeState.logs.slice(-60)].slice(-120),
-      }
-    : state;
-
-  const handleToggleFocus = useCallback(
-    async (target?: ClientId) => {
-      setBusyFocus(true);
-      const nextTarget: ClientId =
-        target === 'CLIENT A' || target === 'CLIENT B'
-          ? target
-          : effectiveState.activeClient === 'CLIENT A'
-          ? 'CLIENT B'
-          : 'CLIENT A';
-
-      try {
-        const body = JSON.stringify({ client: nextTarget, controlLock, sharedSession, room });
-        const [cloudRes, localRes] = await Promise.allSettled([
-          fetch(`/api/focus?room=${encodeURIComponent(room)}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body,
-          }),
-          fetch(`${LOCAL_BRIDGE_API}/api/focus`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body,
-          }),
-        ]);
-        if (cloudRes.status === 'fulfilled' && cloudRes.value.ok) {
-          const next = (await cloudRes.value.json()) as DualLinkState;
-          lastVersionRef.current = Math.max(lastVersionRef.current, next.version);
-          setState(next);
-        }
-        if (localRes.status === 'fulfilled' && localRes.value.ok) {
-          setLocalBridgeState((await localRes.value.json()) as DualLinkState);
-        }
-      } catch (err) {
-        setErrorBanner(err instanceof Error ? err.message : 'Network error');
-      } finally {
-        setBusyFocus(false);
-      }
-    },
-    [room, controlLock, sharedSession, effectiveState.activeClient]
-  );
+  const triggerHandoff = useCallback(() => {
+    setActiveClient((prev) => {
+      const next = prev === 'A' ? 'B' : 'A';
+      setFlashTarget(next);
+      window.setTimeout(() => setFlashTarget(null), 600);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F8') {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
         e.preventDefault();
-        void handleToggleFocus();
+        triggerHandoff();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleToggleFocus]);
+  }, [triggerHandoff]);
 
-  const handleSyncConfig = async () => {
-    setErrorBanner(null);
-    setBusySync(true);
+  const buildExeQuery = () => {
+    const params = new URLSearchParams({
+      target: targetServer.trim() || 'mc.reallyworld.ru:25565',
+      mcVersion,
+      sharedSession: sharedSession ? '1' : '0',
+      controlLock: controlLock ? '1' : '0',
+      singlePcOnly: '1',
+    });
+    const cleanNick = nickname.trim();
+    if (overrideNickname && cleanNick) {
+      params.set('nick', cleanNick);
+      params.set('overrideNick', '1');
+    }
+    return params.toString();
+  };
+
+  const handleDownloadExe = async () => {
+    const cleanTarget = targetServer.trim();
+    if (!cleanTarget) {
+      showToast('Укажите адрес сервера Minecraft (например, mc.reallyworld.ru:25565)');
+      return;
+    }
+    setDownloadingExe(true);
     try {
-      const payload = { room, nodeA: configA, nodeB: configB, controlLock, sharedSession };
-      const [res, localRes] = await Promise.all([
-        fetch(`/api/sync/config?room=${encodeURIComponent(room)}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        }),
-        fetch(`${LOCAL_BRIDGE_API}/api/sync/config`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        }).catch(() => null),
-      ]);
-      const data = await res.json();
+      const res = await fetch(`/api/windows-exe/download?${buildExeQuery()}`);
       if (!res.ok) {
-        setErrorBanner(data.error ?? 'Failed to sync room config');
-      } else {
-        const next = data as DualLinkState;
-        lastVersionRef.current = Math.max(lastVersionRef.current, next.version);
-        setState(next);
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        showToast(errBody.error || 'Не удалось собрать MIMIC.exe');
+        return;
       }
-      if (localRes && localRes.ok) {
-        setLocalBridgeState((await localRes.json()) as DualLinkState);
-      }
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Network error');
-    } finally {
-      setBusySync(false);
-    }
-  };
-
-  const handleClearLogs = async () => {
-    try {
-      const res = await fetch(`/api/logs/clear?room=${encodeURIComponent(room)}`, { method: 'POST' });
-      if (res.ok) {
-        setState((await res.json()) as DualLinkState);
-      }
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Network error');
-    }
-  };
-
-  const applyRoom = (nextRaw: string) => {
-    const clean = nextRaw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'default';
-    setRoomDraft(clean);
-    setRoom(clean);
-    if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      if (clean === 'default') url.searchParams.delete('room');
-      else url.searchParams.set('room', clean);
-      window.history.replaceState({}, '', url.toString());
-    }
-  };
-
-  const handleCopyRoomLink = async () => {
-    const targetRoom = room === 'default' ? 'sync-mc' : room;
-    if (room === 'default') {
-      applyRoom(targetRoom);
-      void fetch(`/api/sync/config?room=${encodeURIComponent(targetRoom)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ room: targetRoom, nodeA: configA, nodeB: configB, controlLock, sharedSession }),
-      }).catch(() => {});
-    }
-    const url = new URL(window.location.href);
-    url.searchParams.set('room', targetRoom);
-    try {
-      await navigator.clipboard.writeText(url.toString());
-      setCopiedRoomLink(true);
-      setTimeout(() => setCopiedRoomLink(false), 1800);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'MIMIC.exe';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      showToast('Сборка MIMIC.exe загружается — запустите файл на Windows');
     } catch {
-      setCopiedRoomLink(false);
+      showToast('Ошибка при скачивании MIMIC.exe');
+    } finally {
+      setDownloadingExe(false);
     }
   };
+
+  const activeTabData = MODE_TABS[activeTab];
+  const nodeRunCmd = `node mimic-node.mjs --target ${targetServer.trim() || 'mc.reallyworld.ru:25565'} --mc-version ${mcVersion}${sharedSession ? '' : ' --no-shared'}${controlLock ? '' : ' --no-lock'}`;
 
   return (
-    <div className="min-h-screen bg-[#080A0E] text-[#E6EDF3]">
-      {/* Minimalist Single-Row Top Bar (Zero Extra Tabs) */}
-      <header className="border-b border-[#1A1F29] bg-[#080A0E]">
-        <div className="max-w-[1120px] mx-auto px-6 h-16 flex items-center justify-between gap-6">
-          <span className="font-display text-lg font-bold tracking-tight text-[#F3F4F6] whitespace-nowrap shrink-0">
-            {copy.brand}
-          </span>
+    <>
+      <div className="scroll-progress" style={{ transform: `scaleX(${scrollProgress})` }} />
 
-          <div className="hidden sm:flex items-center gap-2.5">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                applyRoom(roomDraft);
-              }}
-              className="flex items-center gap-1.5"
-            >
-              <input
-                type="text"
-                value={roomDraft}
-                onChange={(e) => setRoomDraft(e.target.value)}
-                onBlur={() => applyRoom(roomDraft)}
-                aria-label={copy.room.label}
-                placeholder="default"
-                className="w-28 h-8 px-2.5 rounded-md bg-[#10131A] border border-[#1E2430] text-xs font-mono text-[#E6EDF3] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]"
-              />
-              <button
-                type="button"
-                onClick={() => void handleCopyRoomLink()}
-                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-[#10131A] hover:bg-[#171C26] border border-[#1E2430] text-xs font-medium text-[#C9D1D9] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {copiedRoomLink ? <Check className="w-3.5 h-3.5 text-[#4ADE80]" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedRoomLink ? copy.actions.copied : copy.actions.copyRoomLink}</span>
-              </button>
-            </form>
+      {/* TOP BAR: Strictly 3 zones */}
+      <header className={`nav ${navScrolled ? 'is-scrolled' : ''} ${navHidden ? 'is-hidden' : ''} ${menuOpen ? 'menu-open' : ''}`}>
+        <div className="wrap nav-inner">
+          <a href="#top" className="brand" aria-label="MIMIC">
+            <svg className="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 17V7l7 6 7-6v10" />
+            </svg>
+            <span className="brand-text">MIMIC</span>
+          </a>
 
-            <div
-              className="inline-flex items-center p-0.5 bg-[#10131A] border border-[#1E2430] rounded-md shrink-0"
-              role="group"
-              aria-label="Language"
+          <nav className="nav-links" aria-label="Разделы">
+            <a href="#how" onClick={() => setMenuOpen(false)}>Как работает</a>
+            <a href="#download" onClick={() => setMenuOpen(false)}>Скачать</a>
+            <a href="#modes" onClick={() => setMenuOpen(false)}>Механика</a>
+            <a href="#faq" onClick={() => setMenuOpen(false)}>FAQ</a>
+          </nav>
+
+          <div className="nav-actions">
+            <a href="#download" className="btn btn-primary btn-sm" onClick={() => setMenuOpen(false)}>
+              Скачать .exe
+            </a>
+            <button
+              type="button"
+              className="burger"
+              aria-label="Меню"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((o) => !o)}
             >
-              <button
-                type="button"
-                onClick={() => setLang('ru')}
-                className={`h-7 px-2.5 rounded text-xs font-mono font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  lang === 'ru' ? 'bg-[#1D2430] text-[#F3F4F6]' : 'text-[#7D8590] hover:text-[#E6EDF3]'
-                }`}
-              >
-                RU
-              </button>
-              <button
-                type="button"
-                onClick={() => setLang('en')}
-                className={`h-7 px-2.5 rounded text-xs font-mono font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  lang === 'en' ? 'bg-[#1D2430] text-[#F3F4F6]' : 'text-[#7D8590] hover:text-[#E6EDF3]'
-                }`}
-              >
-                EN
-              </button>
-            </div>
+              <span />
+              <span />
+            </button>
           </div>
-
-          <button
-            type="button"
-            disabled={busyFocus}
-            onClick={() => void handleToggleFocus()}
-            className="inline-flex items-center gap-2 h-9 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-          >
-            <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
-            <span>{copy.minimal.transferBtn}</span>
-          </button>
         </div>
       </header>
 
-      <main className="max-w-[1120px] mx-auto px-6 py-7 space-y-6">
-        {errorBanner && (
-          <div
-            role="alert"
-            className="flex items-center justify-between gap-4 px-4 py-3 rounded-lg bg-[#2A1215] border border-[#7F1D1D] text-sm text-[#FCA5A5]"
-          >
-            <span>{errorBanner}</span>
-            <button
-              type="button"
-              onClick={() => setErrorBanner(null)}
-              className="p-1 text-[#FCA5A5] hover:text-white cursor-pointer"
-              aria-label="Dismiss error"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
+      <main>
+        {/* HERO */}
+        <section className="hero" id="top">
+          <div className="wrap hero-inner">
+            <div>
+              <div className="hero-meta-line">
+                <span className="acc">Бесплатно и без регистрации</span>
+                <span>·</span>
+                <span>Windows 10/11 (.exe) и macOS</span>
+                <span>·</span>
+                <span>1.8.9–1.21.11</span>
+              </div>
 
-        <RoutingConsole
-          copy={copy}
-          state={effectiveState}
-          controlLock={controlLock}
-          onChangeControlLock={setControlLock}
-          sharedSession={sharedSession}
-          onChangeSharedSession={setSharedSession}
-          configA={configA}
-          configB={configB}
-          onChangeA={setConfigA}
-          onChangeB={setConfigB}
-          onToggleFocus={handleToggleFocus}
-          onSyncConfig={handleSyncConfig}
-          onClearLogs={handleClearLogs}
-          busyFocus={busyFocus}
-          busySync={busySync}
-        />
+              <h1 className="hero-title">
+                <span className="line">Играй в два окна.</span>
+                <span className="line">
+                  Управляй <em>в один клик.</em>
+                </span>
+              </h1>
+
+              <p className="hero-sub">
+                Запускай два клиента Minecraft на одном аккаунте, пока второе окно наблюдает за игрой без
+                лишних нажатий. Сервер видит ровно одно подключение, а клавиша <b>F8</b> мгновенно передаёт
+                управление.
+              </p>
+
+              <div className="hero-cta">
+                <a href="#download" className="btn btn-primary btn-lg">
+                  Скачать MIMIC.exe бесплатно
+                  <svg viewBox="0 0 16 16"><path d="M3 8h10M9 4l4 4-4 4" /></svg>
+                </a>
+                <button type="button" className="btn btn-ghost btn-lg" onClick={triggerHandoff}>
+                  Проверить F8 справа
+                </button>
+              </div>
+
+              <p className="hero-note">
+                Без привязки Google и без оплаты — готовая сборка для Windows с встроенным окном управления.
+              </p>
+            </div>
+
+            {/* INTERACTIVE DEMO WINDOW */}
+            <div className="hero-visual">
+              <div className="gui-window">
+                <div className="gui-bar">
+                  <div className="gui-name">
+                    <svg viewBox="0 0 24 24"><path d="M5 17V7l7 6 7-6v10" /></svg>
+                    <span>MIMIC · GUI</span>
+                  </div>
+                  <div className="gui-hint">1 сокет на сервере</div>
+                </div>
+
+                <div className="sync-body">
+                  <div className={`dev ${activeClient === 'A' ? 'is-master' : ''} ${flashTarget === 'A' ? 'is-flash' : ''}`}>
+                    <div className="dev-head">
+                      <div className="dev-ico">
+                        <svg viewBox="0 0 24 24">
+                          <rect x="3" y="4" width="18" height="12" rx="2" />
+                          <path d="M8 20h8M12 16v4" />
+                        </svg>
+                      </div>
+                      <div className="dev-title">
+                        <span>Client A — Основное окно</span>
+                        <em>127.0.0.1:25565</em>
+                      </div>
+                      <span className={`dev-role ${activeClient === 'A' ? 'is-master' : ''}`}>
+                        {activeClient === 'A' ? 'управляющий' : 'наблюдение'}
+                      </span>
+                    </div>
+                    <div className="dev-rows">
+                      <div className="dev-row">
+                        <span>Сервер</span>
+                        <b className="mono">{targetServer || 'mc.reallyworld.ru:25565'}</b>
+                      </div>
+                      <div className="dev-row">
+                        <span>Управление</span>
+                        <b>{activeClient === 'A' ? 'Активно' : 'Заблокировано'}</b>
+                      </div>
+                      <div className="dev-row">
+                        <span>Подключение</span>
+                        <b>Общая сессия</b>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="sync-link">
+                    <i />
+                    <span>общая сессия · F8</span>
+                    <i />
+                  </div>
+
+                  <div className={`dev ${activeClient === 'B' ? 'is-master' : ''} ${flashTarget === 'B' ? 'is-flash' : ''}`}>
+                    <div className="dev-head">
+                      <div className="dev-ico">
+                        <svg viewBox="0 0 24 24">
+                          <rect x="3" y="4" width="18" height="12" rx="2" />
+                          <path d="M8 20h8M12 16v4" />
+                        </svg>
+                      </div>
+                      <div className="dev-title">
+                        <span>Client B — Второе окно</span>
+                        <em>127.0.0.1:25566</em>
+                      </div>
+                      <span className={`dev-role ${activeClient === 'B' ? 'is-master' : ''}`}>
+                        {activeClient === 'B' ? 'управляющий' : 'наблюдение'}
+                      </span>
+                    </div>
+                    <div className="dev-rows">
+                      <div className="dev-row">
+                        <span>Режим</span>
+                        <b>{activeClient === 'B' ? 'Управляет миром' : 'Только просмотр'}</b>
+                      </div>
+                      <div className="dev-row">
+                        <span>Управление</span>
+                        <b>{activeClient === 'B' ? 'Активно' : 'Заблокировано'}</b>
+                      </div>
+                      <div className="dev-row">
+                        <span>Античит / Прокси</span>
+                        <b>1 игрок · OK</b>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="handoff"
+                  aria-pressed={activeClient === 'B'}
+                  onClick={triggerHandoff}
+                >
+                  <svg viewBox="0 0 24 24">
+                    <path d="M7 16V4m0 0L3 8m4-4l4 4M17 8v12m0 0l4-4m-4 4l-4-4" />
+                  </svg>
+                  Передать управление ({activeClient === 'A' ? 'A → B' : 'B → A'}) · F8
+                </button>
+
+                <div className="gui-status">
+                  <span>Control Lock: {controlLock ? 'ВКЛ' : 'ВЫКЛ'}</span>
+                  <span>Обход 2 окон: {sharedSession ? 'ВКЛ' : 'ВЫКЛ'}</span>
+                  <span>MIMIC.exe</span>
+                </div>
+              </div>
+              <p className="sync-hint">Интерактивный макет: нажмите кнопку выше или клавишу F8</p>
+            </div>
+          </div>
+
+          <div className="wrap hero-stats">
+            <div className="stat">
+              <b>2 окна · 1 аккаунт</b>
+              <span>Одновременно в одном мире</span>
+            </div>
+            <div className="stat">
+              <b>1 сокет к серверу</b>
+              <span>Сервер не видит второе окно</span>
+            </div>
+            <div className="stat">
+              <b>1.8.9 – 1.21.11</b>
+              <span>Поддержка всех версий Minecraft</span>
+            </div>
+            <div className="stat">
+              <b>0 ₽ · без входа</b>
+              <span>Скачивание MIMIC.exe в один клик</span>
+            </div>
+          </div>
+        </section>
+
+        {/* 01 HOW IT WORKS */}
+        <section className="section" id="how">
+          <div className="wrap">
+            <div className="sec-head">
+              <div className="sec-kicker">01. Как это работает</div>
+              <h2>
+                От скачивания до входа двумя окнами — <em>за одну минуту.</em>
+              </h2>
+              <p className="sec-lead">
+                Никаких консольных команд и ручных настроек. Все порты и обход уже встроены в единый
+                файл MIMIC.exe.
+              </p>
+            </div>
+
+            <div className="steps">
+              <div className="step">
+                <div className="step-num">01.</div>
+                <h3>Настройте и скачайте</h3>
+                <p>
+                  Выберите сервер (ReallyWorld, FunTime, VimeWorld или свой) и версию Minecraft ниже —
+                  скачайте готовый MIMIC.exe без регистрации.
+                </p>
+              </div>
+              <div className="step">
+                <div className="step-num">02.</div>
+                <h3>Запустите MIMIC.exe</h3>
+                <p>
+                  Откроется отдельное окно управления на вашем ПК с готовыми адресами для двух
+                  клиентов и журналом подключений.
+                </p>
+              </div>
+              <div className="step">
+                <div className="step-num">03.</div>
+                <h3>Зайдите с двух окон</h3>
+                <p>
+                  Первое окно подключите к 127.0.0.1:25565, второе — к 127.0.0.1:25566. Сервер получит
+                  только одно соединение.
+                </p>
+              </div>
+              <div className="step">
+                <div className="step-num">04.</div>
+                <h3>Переключайте по F8</h3>
+                <p>
+                  Главное окно играет, второе окно синхронно показывает мир. Нажмите F8 — и
+                  управление сразу перейдёт ко второму клиенту.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 02 FREE DOWNLOAD CONFIGURATOR */}
+        <section className="section" id="download">
+          <div className="wrap">
+            <div className="sec-head">
+              <div className="sec-kicker">02. Скачать бесплатно</div>
+              <h2>
+                Соберите и скачайте <em>MIMIC.exe прямо сейчас.</em>
+              </h2>
+              <p className="sec-lead">
+                Параметры сразу вшиваются в файл, но их также можно менять в любой момент внутри GUI
+                самого MIMIC.exe.
+              </p>
+            </div>
+
+            <div className="dl-card">
+              <div className="dl-form">
+                <div className="dl-field">
+                  <label htmlFor="cfgTarget">Быстрый выбор или свой адрес сервера Minecraft</label>
+                  <div className="presets-row">
+                    {SERVER_PRESETS.map((p) => (
+                      <button
+                        key={p.value}
+                        type="button"
+                        className={`preset-btn ${targetServer.trim().toLowerCase() === p.value ? 'is-active' : ''}`}
+                        onClick={() => setTargetServer(p.value)}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    id="cfgTarget"
+                    type="text"
+                    className="mono"
+                    value={targetServer}
+                    onChange={(e) => setTargetServer(e.target.value)}
+                    placeholder="mc.reallyworld.ru:25565"
+                  />
+                </div>
+
+                <div className="dl-grid-2">
+                  <div className="dl-field">
+                    <label htmlFor="cfgVersion">Версия Minecraft</label>
+                    <select
+                      id="cfgVersion"
+                      className="mono"
+                      value={mcVersion}
+                      onChange={(e) => setMcVersion(e.target.value)}
+                    >
+                      {MC_VERSIONS.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="dl-field">
+                    <label htmlFor="cfgNick">Подмена ника (необязательно)</label>
+                    <input
+                      id="cfgNick"
+                      type="text"
+                      className="mono"
+                      maxLength={16}
+                      value={nickname}
+                      onChange={(e) => {
+                        setNickname(e.target.value);
+                        if (e.target.value.trim() && !overrideNickname) {
+                          setOverrideNickname(true);
+                        }
+                      }}
+                      placeholder="Оставить ник из лаунчера"
+                    />
+                  </div>
+                </div>
+
+                <div className="dl-checks">
+                  <label className="dl-chk">
+                    <input
+                      type="checkbox"
+                      checked={sharedSession}
+                      onChange={(e) => setSharedSession(e.target.checked)}
+                    />
+                    <span>
+                      Обход 2 подключений (1 сокет на сервере)
+                      <small>Обязательно для ReallyWorld, FunTime и VimeWorld — сервер не обнаружит второе окно.</small>
+                    </span>
+                  </label>
+
+                  <label className="dl-chk">
+                    <input
+                      type="checkbox"
+                      checked={controlLock}
+                      onChange={(e) => setControlLock(e.target.checked)}
+                    />
+                    <span>
+                      Control Lock второго окна
+                      <small>Пассивный клиент видит игру и не отправляет лишних пакетов до нажатия F8.</small>
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="dl-side">
+                <div>
+                  <div className="dl-summary-list">
+                    <div className="dl-sum-row">
+                      <span>Целевой сервер</span>
+                      <b className="mono">{targetServer.trim() || 'mc.reallyworld.ru:25565'}</b>
+                    </div>
+                    <div className="dl-sum-row">
+                      <span>Версия</span>
+                      <b className="mono">{mcVersion === 'auto' ? 'Авто' : mcVersion}</b>
+                    </div>
+                    <div className="dl-sum-row">
+                      <span>Client A / Client B</span>
+                      <b className="mono">127.0.0.1:25565 / :25566</b>
+                    </div>
+                    <div className="dl-sum-row">
+                      <span>Режим обхода</span>
+                      <b>{sharedSession ? '1 сессия (Стелс)' : 'Прямой (2 сокета)'}</b>
+                    </div>
+                    <div className="dl-sum-row">
+                      <span>Доступ</span>
+                      <b style={{ color: 'var(--green)' }}>Бесплатно</b>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="dl-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-lg btn-block"
+                    disabled={downloadingExe}
+                    onClick={() => void handleDownloadExe()}
+                  >
+                    {downloadingExe ? 'Собираем MIMIC.exe…' : 'Скачать MIMIC.exe (Windows)'}
+                    <svg viewBox="0 0 16 16"><path d="M8 2v9M4 7l4 4 4-4M2 14h12" /></svg>
+                  </button>
+
+                  <a
+                    href="/api/node-script/download"
+                    download="mimic-node.mjs"
+                    className="btn btn-ghost btn-block"
+                    onClick={() => showToast('Скачивается mimic-node.mjs для macOS / Linux')}
+                  >
+                    Скачать для macOS / Linux (.mjs)
+                  </a>
+
+                  <div className="dl-cmd" title="Команда запуска для macOS / Linux">
+                    {nodeRunCmd}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 03 ARCHITECTURE */}
+        <section className="section" id="modes">
+          <div className="wrap">
+            <div className="sec-head centered">
+              <div className="sec-kicker">03. Механика моста</div>
+              <h2>
+                Почему сервер видит <em>только одно подключение.</em>
+              </h2>
+              <p className="sec-lead">
+                Локальный мост управляет протоколом на уровне пакетов и не пропускает дубликаты от
+                второго клиента.
+              </p>
+            </div>
+
+            <div className="tabs-wrap">
+              <div className="tabs" role="tablist">
+                {TAB_LABELS.map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === t.key}
+                    className={`tab ${activeTab === t.key ? 'is-active' : ''}`}
+                    onClick={() => setActiveTab(t.key)}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="panel">
+              <div className="panel-bar">
+                <div className="panel-title">
+                  {TAB_LABELS.find((t) => t.key === activeTab)?.label}
+                </div>
+                <div className="panel-count">{activeTabData.countLabel}</div>
+              </div>
+
+              <div>
+                {activeTabData.items.map((item) => (
+                  <div className="pmod" key={item.name}>
+                    <div>
+                      <div className="pmod-name">{item.name}</div>
+                      <div className="pmod-desc">{item.desc}</div>
+                    </div>
+                    <div className="pmod-file">{item.file}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="panel-foot">
+                <span>
+                  <kbd>F8</kbd> переключение активного окна (Client A ↔ Client B)
+                </span>
+                <span>127.0.0.1:25565 · 127.0.0.1:25566</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 04 FEATURES & COMPARISON */}
+        <section className="section" id="features">
+          <div className="wrap">
+            <div className="sec-head">
+              <div className="sec-kicker">04. Возможности</div>
+              <h2>
+                Стабильная связка <em>без лишних настроек.</em>
+              </h2>
+            </div>
+
+            <div className="feature-grid" style={{ marginBottom: 42 }}>
+              <div className="fcard is-wide">
+                <h3>Невидимое второе окно (1 TCP сокет к серверу)</h3>
+                <p>
+                  В отличие от обычного запуска двух клиентов, второе окно не открывает нового соединения
+                  с игровым сервером и не отправляет повторных KeepAlive, Pong или Chunk Batch пакетов.
+                  Для сервера и античита играет ровно один клиент.
+                </p>
+              </div>
+              <div className="fcard">
+                <h3>Передача по F8 прямо в игре</h3>
+                <p>
+                  Глобальный перехват F8 в Windows работает даже когда свёрнут браузер и открыт Minecraft.
+                </p>
+              </div>
+              <div className="fcard">
+                <h3>Control Lock второго окна</h3>
+                <p>
+                  Пассивное окно отображает мир, инвентарь, чат и позицию, а случайные клики не уходят на сервер.
+                </p>
+              </div>
+              <div className="fcard">
+                <h3>Нативное окно GUI в MIMIC.exe</h3>
+                <p>
+                  Видны реальные подключения 127.0.0.1:25565 и :25566, смена сервера, версий и журнал событий.
+                </p>
+              </div>
+              <div className="fcard">
+                <h3>Работает с лобби и переходами</h3>
+                <p>
+                  Переходы между хабом и режимами (Start Configuration / Respawn) корректно пересылаются обоим окнам.
+                </p>
+              </div>
+            </div>
+
+            <div className="cmp-scroll">
+              <div className="cmp">
+                <div className="cmp-row cmp-head">
+                  <div>Сравнение</div>
+                  <div>Обычный перезаход вручную</div>
+                  <div className="is-us">MIMIC.exe</div>
+                </div>
+                <div className="cmp-row">
+                  <div>Подключения на сервере</div>
+                  <div>2 сокета — мгновенный кик за двойной вход</div>
+                  <div className="cmp-us">1 сокет — сервер видит одного игрока</div>
+                </div>
+                <div className="cmp-row">
+                  <div>Переключение управления</div>
+                  <div>Выход из игры, повторная авторизация и очередь</div>
+                  <div className="cmp-us">Мгновенно по клавише F8 без выхода</div>
+                </div>
+                <div className="cmp-row">
+                  <div>Поведение второго окна</div>
+                  <div>Не синхронизировано с основным</div>
+                  <div className="cmp-us">Живой просмотр мира + Control Lock</div>
+                </div>
+                <div className="cmp-row">
+                  <div>Интерфейс на Windows</div>
+                  <div>Командная строка и ручные скрипты</div>
+                  <div className="cmp-us">Готовый файл MIMIC.exe с GUI</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 05 FAQ */}
+        <section className="section" id="faq">
+          <div className="wrap faq-wrap">
+            <div className="sec-head">
+              <div className="sec-kicker">05. Вопросы</div>
+              <h2>
+                Частые вопросы <em>о MIMIC.</em>
+              </h2>
+            </div>
+
+            <div className="faq">
+              <details open>
+                <summary>
+                  Почему сервер не обнаруживает два подключения?
+                  <span className="plus" />
+                </summary>
+                <div className="faq-body">
+                  При включённой опции общей сессии MIMIC.exe открывает ровно один TCP-сокет до игрового
+                  сервера. Первый клиент проходит вход, а второй подключается локально внутри памяти моста:
+                  мост отфильтровывает дублирующиеся KeepAlive, Pong, Chunk Batch ack и телепорты.
+                </div>
+              </details>
+
+              <details>
+                <summary>
+                  Как подключить два окна Minecraft к MIMIC.exe?
+                  <span className="plus" />
+                </summary>
+                <div className="faq-body">
+                  Запустите скачанный MIMIC.exe. В первом окне Minecraft (Сетевая игра) зайдите на адрес
+                  127.0.0.1:25565. Когда персонаж зайдёт на сервер или в лобби, во втором окне Minecraft
+                  подключитесь к 127.0.0.1:25566.
+                </div>
+              </details>
+
+              <details>
+                <summary>
+                  Нужно ли регистрироваться или оплачивать подписку?
+                  <span className="plus" />
+                </summary>
+                <div className="faq-body">
+                  Нет — сейчас сборка MIMIC.exe и скрипт для macOS/Linux доступны для скачивания
+                  бесплатно и без входа в аккаунт.
+                </div>
+              </details>
+
+              <details>
+                <summary>
+                  Какие версии Minecraft поддерживаются и что делать при ошибке DecoderException?
+                  <span className="plus" />
+                </summary>
+                <div className="faq-body">
+                  Поддерживаются все основные версии с 1.8.9 по 1.21.11. Важно, чтобы оба окна Minecraft
+                  заходили на одной и той же версии игры. По умолчанию в настройках стоит режим «Авто».
+                </div>
+              </details>
+
+              <details>
+                <summary>
+                  Что делать, если Windows SmartScreen предупреждает о новом .exe файле?
+                  <span className="plus" />
+                </summary>
+                <div className="faq-body">
+                  Так как файл собирается персонально под ваши настройки без платной цифровой подписи
+                  издателя, Windows может показать экран защиты. Нажмите «Подробнее» → «Выполнить в любом
+                  случае».
+                </div>
+              </details>
+            </div>
+          </div>
+        </section>
       </main>
-    </div>
+
+      {/* FOOTER */}
+      <footer className="footer">
+        <div className="wrap">
+          <div className="footer-top">
+            <div className="footer-brand">
+              <a href="#top" className="brand">
+                <svg className="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M5 17V7l7 6 7-6v10" />
+                </svg>
+                <span className="brand-text">MIMIC</span>
+              </a>
+              <p>
+                Локальный мост для синхронизации двух клиентов Minecraft на одном аккаунте, единая
+                сессия и переключение по F8.
+              </p>
+            </div>
+
+            <div className="footer-cols">
+              <div className="fcol">
+                <h4>Разделы</h4>
+                <a href="#how">Как работает</a>
+                <a href="#modes">Механика обхода</a>
+                <a href="#features">Возможности</a>
+              </div>
+              <div className="fcol">
+                <h4>Файлы</h4>
+                <a href="#download">Скачать MIMIC.exe</a>
+                <a href="/api/node-script/download" download="mimic-node.mjs">Скачать для macOS / Linux</a>
+                <a href="#faq">Частые вопросы</a>
+              </div>
+            </div>
+          </div>
+
+          <div className="footer-bottom">
+            <span>© 2026 MIMIC · Не связано с Mojang AB или Microsoft.</span>
+            <span>Windows 10/11 (.exe) · macOS / Linux (.mjs)</span>
+          </div>
+        </div>
+      </footer>
+
+      <div className={`toast ${toastVisible ? 'is-on' : ''}`} role="status" aria-live="polite">
+        {toastMsg}
+      </div>
+    </>
   );
 }
+
+export default App;
